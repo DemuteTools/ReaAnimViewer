@@ -64,6 +64,7 @@ struct Session {
     std::string                     asset_path;
     AssetFileStamp                  asset_stamp{};
     double                          stamp_checked_at = -1.0;
+    uint64_t                        settings_gen = 0;  // CpuAssetSettingsGeneration the file was loaded at
     std::shared_ptr<const CpuAsset> asset;
     // The tracks sampled for the current bone set.
     bool                   have_tracks = false;
@@ -204,10 +205,14 @@ void LoadFile(double now)
 {
     TaggingModel& m = g.model;
     const bool path_changed = m.path != g.asset_path;
-    if (!path_changed && now - g.stamp_checked_at < kStampCheckSeconds) return;
+    // An Up axis change (Skeleton & roles) drops the parses of its skeleton: load it again at once.
+    const uint64_t settings_gen = CpuAssetSettingsGeneration();
+    const bool settings_changed = settings_gen != g.settings_gen;
+    if (!path_changed && !settings_changed && now - g.stamp_checked_at < kStampCheckSeconds) return;
     g.stamp_checked_at = now;
     const AssetFileStamp stamp = ReadAssetFileStamp(m.path);
-    if (!path_changed && stamp == g.asset_stamp) return;
+    if (!path_changed && !settings_changed && stamp == g.asset_stamp) return;
+    g.settings_gen = settings_gen;
     g.asset_path = m.path;
     g.asset_stamp = stamp;
     // Freeze fix #2: the shared parse of this version (the viewer's, when it showed the item first).
@@ -220,6 +225,9 @@ void LoadFile(double now)
     g.names_by_path.erase(m.path);
     m.bone_names.clear();
     m.bone_parents.clear();
+    m.up_choice = g.asset ? g.asset->up_choice : UpAxisChoice::Auto;
+    m.up_rotation = g.asset ? g.asset->up_rotation : UpAxisRotation::None;
+    m.up_guess = g.asset ? g.asset->up_guess : UpAxisGuess::None;
     if (g.asset) {
         SkeletonBones sk = SkeletonBonesOf(g.asset->skeleton);
         m.bone_names = std::move(sk.names);

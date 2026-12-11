@@ -237,6 +237,13 @@ bool ParseRoleMap(const std::string& text_in, RoleMapFile* out)
                     l = RoleMapLine{};
                     l.raw = lines[i];
                 }
+            } else if (lines[i].compare(0, 9, "skeleton ") == 0) {
+                l.is_skeleton = true;
+                l.fields = Tokenize(lines[i].substr(9), "");
+                if (l.Get("skeleton").empty()) {
+                    l = RoleMapLine{};
+                    l.raw = lines[i];
+                }
             } else if (lines[i].compare(0, 5, "role ") == 0) {
                 l.is_role = true;
                 l.fields = Tokenize(lines[i].substr(5), "name");
@@ -260,10 +267,10 @@ std::string SerializeRoleMap(const RoleMapFile& file)
 {
     std::string out = std::string(kMagic) + ' ' + std::to_string(file.version < 1 ? 1 : file.version) + file.header_rest + '\n';
     for (const RoleMapLine& l : file.lines) {
-        if (!l.is_map && !l.is_role) {
+        if (!l.is_map && !l.is_role && !l.is_skeleton) {
             out += l.raw;
         } else {
-            out += l.is_map ? "map" : "role";
+            out += l.is_map ? "map" : l.is_role ? "role" : "skeleton";
             for (const auto& kv : l.fields) {
                 out += ' ';
                 if (!kv.first.empty()) out += kv.first + '=';
@@ -333,6 +340,77 @@ bool ClearRoleInFile(RoleMapFile& file, const std::string& skeleton, const std::
                                     }),
                      file.lines.end());
     return file.lines.size() != before;
+}
+
+UpAxisChoice UpAxisInFile(const RoleMapFile& file, const std::string& skeleton)
+{
+    UpAxisChoice c = UpAxisChoice::Auto;
+    for (const RoleMapLine& l : file.lines) {
+        if (!l.is_skeleton || l.Get("skeleton") != skeleton) continue;
+        for (const auto& kv : l.fields)
+            if (kv.first == "up") {
+                c = UpAxisChoice::Auto;
+                UpAxisFromKey(kv.second, &c);  // the last one wins; unknown = auto
+            }
+    }
+    return c;
+}
+
+void SetUpAxisInFile(RoleMapFile& file, const std::string& skeleton, UpAxisChoice choice)
+{
+    // Every `up` field of this skeleton goes; the value is written on its last line (or a new one).
+    RoleMapLine* last = nullptr;
+    for (RoleMapLine& l : file.lines) {
+        if (!l.is_skeleton || l.Get("skeleton") != skeleton) continue;
+        l.fields.erase(std::remove_if(l.fields.begin(), l.fields.end(),
+                                      [](const std::pair<std::string, std::string>& kv) { return kv.first == "up"; }),
+                       l.fields.end());
+        last = &l;
+    }
+    if (choice != UpAxisChoice::Auto) {
+        if (last) {
+            last->fields.push_back({"up", UpAxisKey(choice)});
+        } else {
+            RoleMapLine l;
+            l.is_skeleton = true;
+            l.fields = {{"skeleton", skeleton}, {"up", UpAxisKey(choice)}};
+            file.lines.push_back(std::move(l));
+        }
+    }
+    // A line left with its skeleton only says nothing: removed.
+    file.lines.erase(std::remove_if(file.lines.begin(), file.lines.end(),
+                                    [&](const RoleMapLine& l) {
+                                        return l.is_skeleton && l.Get("skeleton") == skeleton && l.fields.size() == 1;
+                                    }),
+                     file.lines.end());
+}
+
+UpAxisChoice GetUpAxis(const std::string& root, const std::vector<std::string>& bone_names)
+{
+    try {
+        FileState st;
+        return UpAxisInFile(LoadFile(root, &st), SkeletonKey(bone_names));
+    } catch (...) {
+        return UpAxisChoice::Auto;
+    }
+}
+
+bool SetUpAxis(const std::string& root, const std::vector<std::string>& bone_names, UpAxisChoice choice,
+               std::string* err)
+{
+    try {
+        FileState   st;
+        RoleMapFile f = LoadFile(root, &st);
+        if (st == FileState::Unreadable) return SaveFile(root, f, st, err);  // refused, with the reason
+        const std::string skel = SkeletonKey(bone_names);
+        // Nothing to change: nothing written (Auto on a rig with no line, or no file, either).
+        if (UpAxisInFile(f, skel) == choice && (st == FileState::Ok || st == FileState::Absent)) return true;
+        SetUpAxisInFile(f, skel, choice);
+        return SaveFile(root, f, st, err);
+    } catch (...) {
+        if (err) *err = "The Up axis could not be saved.";
+        return false;
+    }
 }
 
 std::vector<int> GetRoleMapping(const std::string& root, const std::vector<std::string>& bone_names,

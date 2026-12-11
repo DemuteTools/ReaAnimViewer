@@ -62,6 +62,12 @@ struct SceneMaterial {
 struct SceneBone {
     int       parentIdx = -1;     // -1 == root; flat layout → one linear global pass
     glm::mat4 inverseBindMatrix{1.0f};
+    // The folded local transforms of the non-joint nodes between this joint and its parent
+    // joint (for a top joint: every ancestor, so the file's own axis and unit correction on
+    // assimp's root node). global = parent global * preTransform * local. Kept apart from the
+    // local so a joint's animation keys, which replace its local, never drop it. Identity for
+    // an all-joint chain, and folded into the rest keys of a joint the clip does not animate.
+    glm::mat4 preTransform{1.0f};
     std::string name;
 };
 
@@ -91,7 +97,7 @@ struct Asset {
     std::vector<SceneMaterial>  materials;
     SceneSkeleton               skeleton;       // empty for the static-mesh path (FR6)
     std::vector<SceneAnimation> animations;     // empty in Story 2.1
-    glm::mat4                   modelRoot{1.0f}; // identity; non-canonical stays as-authored (AR13)
+    glm::mat4                   modelRoot{1.0f}; // the skeleton's Up axis rotation (up_axis.h, AR13)
     glm::vec3                   aabbMin{0.0f};   // union AABB → camera auto-fit / Reset (D14)
     glm::vec3                   aabbMax{0.0f};
     // Real-world size of one scene unit, so the floor grid can be drawn in metres (Epic 9).

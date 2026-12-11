@@ -39,6 +39,7 @@
 
 #include <glm/gtc/matrix_inverse.hpp>
 #include <glm/gtc/quaternion.hpp>  // glm::quat_cast for the bind-local TRS decompose (§C)
+#include <glm/gtc/type_ptr.hpp>    // glm::make_mat4: the Up axis rotation (up_axis.h)
 
 // stb_image: implementation compiled into THIS TU only. Narrowed to the formats
 // glTF/Collada actually ship (mirrors the AR5 importer narrowing) to trim code and
@@ -57,6 +58,7 @@
 #include <stb_image.h>
 
 #include "animation.h"  // header-only pose sampler (ComputePose) for the §E audit probe
+#include "bone_roles.h"  // the Head / heel roles of the Auto Up axis guess
 #include "console_log.h"  // LogWarn for the per-texture unresolved diagnostic (AR16)
 #include "gl_loader.h"  // modern-GL upload entry points (glGenBuffers/glBufferData)
 #include "gltf_skin.h"  // direct glTF skin-weight read (assimp 6.0.5 Windows bug work-around)
@@ -94,15 +96,18 @@ bool MatNearlyEqual(const glm::mat4& a, const glm::mat4& b)
 // node.
 //
 // `acc` folds the local transforms of the intermediate non-joint nodes skipped since
-// the parent joint (§C). 3.1 handed those transforms to 3.2: a joint's bind-local =
-// (skipped non-joints' product) * this node's local, so globalMat[i] stays correct
-// without a graph walk. `acc` restarts at identity below every joint; for an all-joint
-// chain (Mixamo) it is always identity and bind-local is just the node's own local.
-// `bind_local` stays index-aligned with `skel.bones`: one entry pushed per indexed joint.
+// the parent joint (§C): globalMat[i] = parent global * acc * this node's local, with no
+// graph walk. It is kept apart as the joint's `pre_local` (SceneBone::preTransform, set by
+// ParseAnimations), because an animated joint's keys replace its local: folded into the
+// local, the top joint's keys dropped assimp's root node (the FBX axis and unit
+// correction). `acc` restarts at identity below every joint; for an all-joint chain
+// (Mixamo) it is always identity. `bind_local` (the node's own local) and `pre_local`
+// stay index-aligned with `skel.bones`: one entry each pushed per indexed joint.
 void DfsIndexJoints(const aiNode* node, int nearest_joint, const glm::mat4& acc,
                     const std::unordered_set<std::string>& joint_names,
                     std::unordered_map<std::string, int>& name_to_index,
-                    SceneSkeleton& skel, std::vector<glm::mat4>& bind_local)
+                    SceneSkeleton& skel, std::vector<glm::mat4>& bind_local,
+                    std::vector<glm::mat4>& pre_local)
 {
     const std::string nm = node->mName.C_Str();
     const glm::mat4 local = ConvertAssimpMatrix(node->mTransformation);
@@ -120,12 +125,13 @@ void DfsIndexJoints(const aiNode* node, int nearest_joint, const glm::mat4& acc,
         bone.parentIdx = nearest_joint;
         bone.name = nm;  // as-authored UTF-8, no transliteration (FR5/AR13)
         skel.bones.push_back(std::move(bone));  // inverseBindMatrix filled below
-        bind_local.push_back(acc * local);      // §C: fold skipped non-joint ancestors
+        bind_local.push_back(local);  // the node's own local
+        pre_local.push_back(acc);     // §C: the skipped non-joint ancestors, kept apart
         parent_for_children = gidx;
     }
     for (unsigned i = 0; i < node->mNumChildren; ++i)
         DfsIndexJoints(node->mChildren[i], parent_for_children, acc_for_children,
-                       joint_names, name_to_index, skel, bind_local);
+                       joint_names, name_to_index, skel, bind_local, pre_local);
 }
 
 // Builds the flat SceneSkeleton + a bone-name -> global-index map (Task 1 / §B).
@@ -137,7 +143,8 @@ void DfsIndexJoints(const aiNode* node, int nearest_joint, const glm::mat4& acc,
 // once (AC2/D3/AR9). Returns an empty skeleton for a boneless (static) file (FR6).
 SceneSkeleton BuildSkeleton(const aiScene* scene,
                             std::unordered_map<std::string, int>& name_to_index,
-                            std::vector<glm::mat4>& bind_local)
+                            std::vector<glm::mat4>& bind_local,
+                            std::vector<glm::mat4>& pre_local)
 {
     SceneSkeleton skel;
 
@@ -170,7 +177,7 @@ SceneSkeleton BuildSkeleton(const aiScene* scene,
     // 2. Assign global indices by DFS pre-order (parent-before-child, §B), capturing
     //    each joint's bind-local transform (acc starts identity at the root).
     DfsIndexJoints(scene->mRootNode, -1, glm::mat4(1.0f), joint_names, name_to_index,
-                   skel, bind_local);
+                   skel, bind_local, pre_local);
 
     // 3. Fill inverse-bind matrices from each bone's FIRST occurrence. A joint that
     //    is in mBones but absent from the node tree (malformed file) was missed by
@@ -218,6 +225,7 @@ SceneSkeleton BuildSkeleton(const aiScene* scene,
     // they have no bind-local). Pad bind_local to the final count with identity so it
     // stays index-aligned with skel.bones; those degenerate roots are already warned.
     bind_local.resize(skel.bones.size(), glm::mat4(1.0f));
+    pre_local.resize(skel.bones.size(), glm::mat4(1.0f));
     return skel;
 }
 
@@ -272,10 +280,16 @@ bool DecomposeTRS(const glm::mat4& m, glm::vec3& t, glm::quat& r, glm::vec3& s)
 // defaulted from its bind-local so the sampler never branches on a missing channel;
 // the clip's aiNodeAnim tracks then overlay the joints they name. `out_animated`
 // (per-bone) and `out_tps` feed the §E audit. Returns {} for a clip-less/boneless file.
+//
+// The skipped non-joint ancestors (`pre_local`, §C): a joint the clip animates keeps them as
+// its SceneBone::preTransform (its keys replace only its own local, so the file's root
+// correction survives); a joint it does not animate gets them folded into its rest keys and
+// an identity preTransform, exactly as before (an unanimated rig poses bit-identical).
 std::vector<SceneAnimation> ParseAnimations(
-    const aiScene* scene, const SceneSkeleton& skeleton,
+    const aiScene* scene, SceneSkeleton& skeleton,
     const std::unordered_map<std::string, int>& name_to_index,
     const std::vector<glm::mat4>& bind_local,
+    const std::vector<glm::mat4>& pre_local,
     std::vector<bool>& out_animated, double& out_tps)
 {
     out_animated.assign(skeleton.bones.size(), false);
@@ -309,12 +323,27 @@ std::vector<SceneAnimation> ParseAnimations(
     out.duration = std::max(0.0f, static_cast<float>(a->mDuration / tps));
     out.channels.resize(skeleton.bones.size());
 
+    // 0. Which joints the clip animates (a channel with at least one key on a joint): those
+    //    keep their skipped ancestors as preTransform, the others fold them into the rest keys.
+    std::vector<bool> keyed(skeleton.bones.size(), false);
+    for (unsigned c = 0; c < a->mNumChannels; ++c) {
+        const aiNodeAnim* ch = a->mChannels[c];
+        if (!ch) continue;
+        auto it = name_to_index.find(ch->mNodeName.C_Str());
+        if (it == name_to_index.end()) continue;
+        if (ch->mNumPositionKeys > 0 || ch->mNumRotationKeys > 0 || ch->mNumScalingKeys > 0)
+            keyed[static_cast<size_t>(it->second)] = true;
+    }
+
     // 1. Default every bone's channel from its bind-local rest pose (the unanimated
     //    fallback). A bone the clip never names keeps these single keys and poses at rest.
     for (size_t i = 0; i < skeleton.bones.size(); ++i) {
         glm::vec3 dt, ds;
         glm::quat dr;
-        if (!DecomposeTRS(bind_local[i], dt, dr, ds))
+        const glm::mat4& pre = i < pre_local.size() ? pre_local[i] : glm::mat4(1.0f);
+        skeleton.bones[i].preTransform = keyed[i] ? pre : glm::mat4(1.0f);
+        const glm::mat4 rest = keyed[i] ? bind_local[i] : pre * bind_local[i];
+        if (!DecomposeTRS(rest, dt, dr, ds))
             LogWarn("animation: bone '%s' bind-local is sheared/mirrored - default key approximated",
                     skeleton.bones[i].name.c_str());
         out.channels[i].translation = {{0.0f, dt}};
@@ -890,6 +919,44 @@ void WalkBake(const aiScene* scene, const aiNode* node, const glm::mat4& parent_
                  aabb_min, aabb_max, aabb_seeded);
 }
 
+// The Auto Up axis guess (up_axis.h) on the rest pose: the node tree's own transforms (each
+// joint's skipped ancestors, then its local), so the file's root correction counts. The feet
+// are the heel roles (their midpoint, or the one found), the head the Head role, guessed from
+// the bone names (Mixamo and Unreal names). NoRoles without a head and a foot.
+UpAxisGuess GuessRestUpAxis(const SceneSkeleton& skel, const std::vector<glm::mat4>& bind_local,
+                            const std::vector<glm::mat4>& pre_local,
+                            const std::vector<std::string>& names)
+{
+    const size_t n = skel.bones.size();
+    if (n == 0 || bind_local.size() != n || pre_local.size() != n) return UpAxisGuess::None;
+    const std::vector<int> roles = GuessRoleMapping(names);
+    auto bone_of = [&](Role r) {
+        const size_t i = static_cast<size_t>(r);
+        const int b = i < roles.size() ? roles[i] : -1;
+        return (b >= 0 && static_cast<size_t>(b) < n) ? b : -1;
+    };
+    const int head = bone_of(Role::Head);
+    const int lf = bone_of(Role::LeftHeel);
+    const int rf = bone_of(Role::RightHeel);
+    if (head < 0 || (lf < 0 && rf < 0)) return UpAxisGuess::NoRoles;
+
+    std::vector<glm::mat4> rest(n);
+    for (size_t i = 0; i < n; ++i) {
+        const glm::mat4 local = pre_local[i] * bind_local[i];
+        const int p = skel.bones[i].parentIdx;
+        rest[i] = (p >= 0 && static_cast<size_t>(p) < i) ? rest[static_cast<size_t>(p)] * local : local;
+    }
+    const glm::vec3 h(rest[static_cast<size_t>(head)][3]);
+    glm::vec3 f(0.0f);
+    if (lf >= 0 && rf >= 0)
+        f = 0.5f * (glm::vec3(rest[static_cast<size_t>(lf)][3]) + glm::vec3(rest[static_cast<size_t>(rf)][3]));
+    else
+        f = glm::vec3(rest[static_cast<size_t>(lf >= 0 ? lf : rf)][3]);
+    const float feet[3] = {f.x, f.y, f.z};
+    const float hd[3] = {h.x, h.y, h.z};
+    return GuessUpAxis(feet, hd);
+}
+
 // The framing bounds of what is actually DRAWN (Epic 9). A skinned mesh is stored
 // mesh-local (identity bake, §C) and only reaches world space through the bone palette,
 // so the AABB WalkBake grows from its raw verts misses every transform the palette
@@ -1306,7 +1373,8 @@ CpuLoadResult LoadCpuAsset(const std::string& path, const CpuLoadOptions& option
         std::unordered_map<std::string, int> bone_index;
         std::vector<glm::mat4> bind_local;  // rest-pose local per bone — the unanimated
                                             // default-key source for ParseAnimations (§C)
-        SceneSkeleton skeleton = BuildSkeleton(scene, bone_index, bind_local);
+        std::vector<glm::mat4> pre_local;   // per bone: its skipped non-joint ancestors (§C)
+        SceneSkeleton skeleton = BuildSkeleton(scene, bone_index, bind_local, pre_local);
 
         // For glTF, read the skin weights straight from the file (assimp mis-reads
         // >4-influence glTF skins on Windows). Non-glTF / unmatched meshes get an
@@ -1341,8 +1409,8 @@ CpuLoadResult LoadCpuAsset(const std::string& path, const CpuLoadOptions& option
             for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             asset->metersPerUnit = (ext == ".fbx") ? 0.01f : 1.0f;
         }
-        // modelRoot stays identity: canonical files render upright, non-canonical
-        // render tilted/scaled as-authored (AR13), recovered later by Reset Camera.
+        // modelRoot: the Up axis rotation, set below once the skeleton is parsed (identity for a
+        // Y-up file; the file's own axis and unit correction is already in the pose).
 
         // Resolve each material's textures beside its flat factors. model_dir (computed
         // once) anchors the sibling-file branch; a per-texture decode/IO failure returns
@@ -1445,8 +1513,8 @@ CpuLoadResult LoadCpuAsset(const std::string& path, const CpuLoadOptions& option
         if (scene->mNumAnimations > 0 && !skeleton.bones.empty()) {
             std::vector<bool> animated;
             double tps = 0.0;
-            asset->animations =
-                ParseAnimations(scene, skeleton, bone_index, bind_local, animated, tps);
+            asset->animations = ParseAnimations(scene, skeleton, bone_index, bind_local,
+                                                pre_local, animated, tps);
             if (!asset->animations.empty())
                 DumpAnimation(skeleton, asset->animations.front(), animated, tps);
             for (bool a : animated) any_bone_animated |= a;
@@ -1461,6 +1529,45 @@ CpuLoadResult LoadCpuAsset(const std::string& path, const CpuLoadOptions& option
                 asset->aabbMin = posed_min;
                 asset->aabbMax = posed_max;
             }
+        }
+
+        // The Up axis (up_axis.h): the setting for this skeleton, the Auto guess on the rest
+        // pose, and the rotation through modelRoot, which the renderer, the skeleton overlay
+        // and the bone sampling (detection) already apply. The bounds follow it (8 corners):
+        // the camera, floor, shadow and video framing read them.
+        {
+            std::vector<std::string> names;
+            names.reserve(skeleton.bones.size());
+            for (const SceneBone& b : skeleton.bones) names.push_back(b.name);
+            UpAxisChoice choice = options.up_axis;
+            if (options.up_axis_for && !names.empty()) choice = options.up_axis_for(names);
+            asset->up_choice = choice;
+            asset->up_guess = GuessRestUpAxis(skeleton, bind_local, pre_local, names);
+            asset->up_rotation = ResolveUpAxis(choice, asset->up_guess);
+            if (asset->up_rotation != UpAxisRotation::None) {
+                float m[16];
+                UpAxisMatrix(asset->up_rotation, m);
+                asset->modelRoot = glm::make_mat4(m);
+                const glm::vec3 lo = asset->aabbMin, hi = asset->aabbMax;
+                glm::vec3 nmin(0.0f), nmax(0.0f);
+                for (int c = 0; c < 8; ++c) {
+                    const glm::vec3 p((c & 1) ? hi.x : lo.x, (c & 2) ? hi.y : lo.y,
+                                      (c & 4) ? hi.z : lo.z);
+                    const glm::vec3 q = glm::vec3(asset->modelRoot * glm::vec4(p, 1.0f));
+                    nmin = c ? glm::min(nmin, q) : q;
+                    nmax = c ? glm::max(nmax, q) : q;
+                }
+                asset->aabbMin = nmin;
+                asset->aabbMax = nmax;
+            }
+            if (!names.empty())
+                LogInfo("up axis: setting %s, rest pose %s, applied %s",
+                        UpAxisKey(choice),
+                        asset->up_guess == UpAxisGuess::PlusZ ? "+Z"
+                        : asset->up_guess == UpAxisGuess::MinusZ ? "-Z"
+                        : asset->up_guess == UpAxisGuess::NoRoles ? "not checked (no head / feet found)"
+                                                                  : "not along Z",
+                        UpAxisRotationLabel(asset->up_rotation));
         }
         asset->skeleton = std::move(skeleton);
 

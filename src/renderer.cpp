@@ -832,8 +832,8 @@ void Renderer::RenderFrame(float anim_time_seconds, bool loop, int width, int he
     glUseProgram(program_.get());
     glBindVertexArray(vao_.get());
 
-    // modelRoot is identity in 2.1 (render as-authored, AR13); kept general so a
-    // future per-asset transform flows through mvp + the normal matrix unchanged.
+    // modelRoot: the skeleton's Up axis rotation (up_axis.h; identity for a Y-up file). It
+    // flows through mvp + the normal matrix; the asset's bounds are already rotated.
     const glm::mat4& model = asset_.modelRoot;
     const glm::mat3 normal_mat = glm::transpose(glm::inverse(glm::mat3(model)));
     const glm::mat4 mvp = view_proj_ * model;

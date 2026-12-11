@@ -18,6 +18,8 @@
 #include "asset_lru.h"
 #include "console_log.h"
 #include "evict_generation.h"
+#include "item_rules.h"      // RulesResourceRoot: where roles.txt lives
+#include "role_map_store.h"  // the Up axis of a skeleton (roles.txt)
 
 namespace rav {
 namespace {
@@ -59,6 +61,9 @@ std::unordered_map<std::string, Entry>  g_entries;  // guarded by g_mutex
 std::unordered_set<std::string>         g_wanted;   // guarded by g_mutex
 EvictGenerations                        g_evicted;  // guarded by g_mutex (13-51)
 uint64_t                                g_use = 0;  // guarded by g_mutex: the use counter
+// Bumped by each Up axis change (EvictCpuAssetsOfSkeleton): a parse started before it may hold the
+// old setting and is not stored; the views reload when it moves.
+uint64_t                                g_settings_gen = 0;  // guarded by g_mutex
 
 // Approximate memory of one parse (its vertices, indices, images and keys): the bound of the
 // recent files kept beside the video FX's (asset_lru.h).
@@ -111,6 +116,7 @@ CpuLoadResult Lookup(const std::string& path, const FileStamp* expect, FileStamp
     if (path.empty()) return {nullptr, LoadErrorCategory::FileNotFound, "no file", "No file."};
     try {
         uint64_t gen = 0;  // the path's eviction generation when this parse starts
+        uint64_t settings_gen = 0;  // the Up axis settings' generation when it starts
         {
             std::lock_guard<std::mutex> lock(g_mutex);
             const auto it = g_entries.find(path);
@@ -121,6 +127,7 @@ CpuLoadResult Lookup(const std::string& path, const FileStamp* expect, FileStamp
                 return {e.asset, e.category, e.detail, e.hint};
             }
             gen = g_evicted.Of(path);
+            settings_gen = g_settings_gen;
         }
         // Miss: parse here, outside the lock (seconds for a big FBX), so other threads'
         // lookups never wait on it. If two threads miss the same file at once both parse
@@ -128,7 +135,7 @@ CpuLoadResult Lookup(const std::string& path, const FileStamp* expect, FileStamp
         const FileStamp stamp = StampOf(path);
         if (used) *used = stamp;
         const auto t0 = std::chrono::steady_clock::now();
-        CpuLoadResult r = LoadCpuAsset(path);
+        CpuLoadResult r = LoadCpuAsset(path, PluginCpuLoadOptions());
         // The parse blocks the calling thread (REAPER's video thread on a miss): logged so
         // the debuglog gate sees that stall next to the per-frame cost lines.
         const double ms =
@@ -143,7 +150,7 @@ CpuLoadResult Lookup(const std::string& path, const FileStamp* expect, FileStamp
         // 13-51: evicted during the parse ("Locate textures..." copied textures meanwhile): this
         // parse may lack them, so it is not stored; the next lookup parses the file again. The
         // caller still draws it this once (a complete model, just maybe flat).
-        if (ParseStillCurrent(gen, g_evicted.Of(path))) {
+        if (ParseStillCurrent(gen, g_evicted.Of(path)) && settings_gen == g_settings_gen) {
             Entry& e = g_entries[path];
             // Freeze fix #2: the same version parsed meanwhile by another thread is kept (a new
             // parse object would make the video thread drop and re-upload its GPU copy).
@@ -186,6 +193,46 @@ void EvictCpuAsset(const std::string& path)
         g_evicted.Bump(path);  // a parse in flight now is stale (13-51)
     } catch (...) {
     }
+}
+
+CpuLoadOptions PluginCpuLoadOptions()
+{
+    CpuLoadOptions o;
+    o.up_axis_for = [](const std::vector<std::string>& bone_names) {
+        return GetUpAxis(RulesResourceRoot(), bone_names);
+    };
+    return o;
+}
+
+void EvictCpuAssetsOfSkeleton(const std::string& skeleton_key)
+{
+    try {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        ++g_settings_gen;  // a parse in flight now may hold the old setting
+        for (auto it = g_entries.begin(); it != g_entries.end();) {
+            const CpuAsset* a = it->second.asset.get();
+            bool match = false;
+            if (a && !a->skeleton.bones.empty()) {
+                std::vector<std::string> names;
+                names.reserve(a->skeleton.bones.size());
+                for (const SceneBone& b : a->skeleton.bones) names.push_back(b.name);
+                match = SkeletonKey(names) == skeleton_key;
+            }
+            if (match) {
+                g_evicted.Bump(it->first);
+                it = g_entries.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    } catch (...) {
+    }
+}
+
+uint64_t CpuAssetSettingsGeneration()
+{
+    std::lock_guard<std::mutex> lock(g_mutex);
+    return g_settings_gen;
 }
 
 void TrimCpuAssetCache(const std::vector<std::string>& wanted, bool check_files)

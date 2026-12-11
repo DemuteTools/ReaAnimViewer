@@ -108,6 +108,25 @@ add_executable(skeleton_overlay_test skeleton_overlay_test.cpp)
 target_include_directories(skeleton_overlay_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 add_test(NAME skeleton_overlay COMMAND skeleton_overlay_test)
 
+# The Up axis per skeleton: rotation, Auto guess, setting (src/up_axis.h).
+add_executable(up_axis_test up_axis_test.cpp)
+target_include_directories(up_axis_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+add_test(NAME up_axis COMMAND up_axis_test)
+
+# ComputePose with a non-identity SceneBone::preTransform (src/animation.h). Needs glm: the plugin
+# build's copy (build/_deps/glm-src) or RAV_GLM_DIR; skipped (with a message) when not found.
+find_path(RAV_GLM_DIR glm/glm.hpp HINTS ${CMAKE_CURRENT_SOURCE_DIR}/../build/_deps/glm-src)
+if(RAV_GLM_DIR)
+    add_executable(compute_pose_test compute_pose_test.cpp)
+    # stubs: <windows.h> and <gl/GL.h> for the Windows-only scene.h on a host (as tools/fbx_dump).
+    target_include_directories(compute_pose_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src
+                               ${CMAKE_CURRENT_SOURCE_DIR}/../tools/fbx_dump/stubs)
+    target_include_directories(compute_pose_test SYSTEM PRIVATE ${RAV_GLM_DIR})
+    add_test(NAME compute_pose COMMAND compute_pose_test)
+else()
+    message(STATUS "glm not found: compute_pose_test skipped (set RAV_GLM_DIR)")
+endif()
+
 # Issue #1 -- "Locate textures...": file-name extraction + search/copy (src/texture_locate.h).
 add_executable(texture_locate_test texture_locate_test.cpp ../src/texture_locate.cpp)
 target_include_directories(texture_locate_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)

@@ -63,7 +63,8 @@ std::vector<BoneTrack> SampleBoneTracks(const CpuAsset& asset, const std::vector
             tracks[k].rot_world[i] = RotationOf(asset.modelRoot * global[b]);
             const int parent = skel.bones[b].parentIdx;
             tracks[k].rot_parent[i] =
-                RotationOf(parent >= 0 ? glm::inverse(global[static_cast<size_t>(parent)]) * global[b] : global[b]);
+                RotationOf(parent >= 0 ? glm::inverse(global[static_cast<size_t>(parent)]) * global[b]
+                                       : asset.modelRoot * global[b]);  // a root: its parent is the model
         }
     }
     return tracks;

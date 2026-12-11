@@ -143,6 +143,7 @@ Renderer g_renderer;
 // item is current and STAYS true (transport mode is sticky — it never reverts to the
 // looping fixture, which would thrash reloads and contradict AC3's "hold").
 std::string g_current_anim_path;
+uint64_t    g_asset_settings_gen = 0;  // CpuAssetSettingsGeneration the shown model was loaded at
 double      g_display_time     = 0.0;
 bool        g_transport_driven = false;
 // Story 11-7 review: the view was emptied because the items under the playhead do not play
@@ -760,6 +761,13 @@ void RenderTick()
                                                  &item_media, &item_skipped);
     if (item_found) g_view_cleared = false;
     ClipListSetCurrentItem(item_found ? item_media : nullptr);  // story 6-5-10: the lit row
+    // An Up axis change (Skeleton & roles) dropped the parses of its skeleton: reload the item (its
+    // model upright, the camera re-framed) and redraw the video FX pictures (asset_cache.h).
+    if (const uint64_t sg = CpuAssetSettingsGeneration(); sg != g_asset_settings_gen) {
+        g_asset_settings_gen = sg;
+        g_current_anim_path.clear();
+        RefreshVideoFxPictures();
+    }
     if (item_found) {
         if (item_path != g_current_anim_path) {
             // Item changed (first item, or a scrub onto a DIFFERENT source) → (re)load

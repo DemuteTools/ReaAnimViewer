@@ -21,6 +21,9 @@
 `.glb` packs **everything into one file**, textures included. It also handles the axis conversion (Unreal is Z-up,
 glTF is Y-up), so the character shows upright.
 
+The axes are not a reason to avoid FBX: the viewer keeps the FBX file's own axis and unit conversion (also when the
+root bone is animated), so an Unreal FBX shows upright too. FBX still loses the textures (table above).
+
 **Rule of thumb: always export as `GL Transmission Format (Binary) (*.glb)`.**
 
 ---
@@ -156,7 +159,7 @@ If you just want to see the **textured model** (rest pose, no animation): right-
 | ----------------------------- | ----- | --- |
 | **Parsing error** on load | ASCII FBX or a recent FBX version assimp can't read | Export as **`.glb`** (§4). Last-resort FBX: **binary**, **FBX 2013** compatibility. |
 | **No texture** | FBX doesn't embed textures | Export as **`.glb`** (textures embedded). |
-| **Character lying down / wrong orientation** | Unreal Z-up rendered "as authored" | `.glb` converts to Y-up; otherwise reframe with **Reset Camera** / the **ViewCube**. |
+| **Character lying down / wrong orientation** | A Z-up file that did not convert its axes, e.g. a mislabelled glTF or an FBX whose axis information is wrong | Usually fixed on its own: with **Up axis** on **Auto**, the viewer stands a Z-up character up. Otherwise open **Skeleton & roles** (Tagging view → Roles) and set **Up axis** to **Z-up** (or **Y-up**); it is remembered for every clip of that skeleton. |
 | **Character in A-pose, no animation** | You exported the **Skeletal Mesh alone** | Use the **level + Anim to Play** method (§4). |
 | **Dropdown only offers FBX** | You selected a **Skeleton** (`SK_`), or the plugin is off | Select the **Skeletal Mesh** (`SKM_`, §3); enable the plugin (§2). |
 | **Many `.gltf` + `.bin` + `.png` files** | You chose `.gltf` (text) instead of `.glb` | Re-export as **`GL Transmission Format (Binary) (*.glb)`** (§7). |

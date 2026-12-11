@@ -21,6 +21,7 @@
 
 #include <imgui.h>
 
+#include "asset_cache.h"  // EvictCpuAssetsOfSkeleton: an Up axis change reloads the rig
 #include "auto_detect.h"
 #include "auto_types.h"  // story 10-9-0: the types' and kinds' rows
 #include "auto_type_picker.h"  // story 10-10e: common types, search, presets
@@ -2577,6 +2578,50 @@ void RolesChange(const std::string& key, RoleChangeKind kind, const std::string&
     });
 }
 
+// The Up axis of the skeleton (up_axis.h), written after the frame to roles.txt; its parses are
+// dropped, so the viewer and this view load the rig again (upright, re-framed, re-detected).
+void RolesSetUpAxis(UpAxisChoice choice)
+{
+    const std::vector<std::string> names = g_roles_names;
+    Later([choice, names]() {
+        std::string err;
+        const bool  ok = SetUpAxis(RulesResourceRoot(), names, choice, &err);
+        if (ok) EvictCpuAssetsOfSkeleton(SkeletonKey(names));
+        if (RolesSameSkeleton(names)) {
+            if (ok) g_roles_err.clear();
+            else RolesFailed(err, "The Up axis could not be saved.");
+        }
+        RolesRefresh();
+    });
+}
+
+// The Up axis row: Auto (showing what it found), Y-up, Z-up.
+void RolesUpAxisRow(const TaggingModel& m, bool writable, float label_w)
+{
+    const std::string auto_label =
+        m.up_guess == UpAxisGuess::NoRoles
+            ? std::string("Auto (no head / feet found)")
+            : std::string("Auto (") + UpAxisRotationLabel(ResolveUpAxis(UpAxisChoice::Auto, m.up_guess)) + ")";
+    const char* preview = m.up_choice == UpAxisChoice::Y   ? "Y-up"
+                          : m.up_choice == UpAxisChoice::Z ? "Z-up"
+                                                           : auto_label.c_str();
+    const float x0 = ImGui::GetCursorPosX();
+    ImGui::AlignTextToFramePadding();
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::kMuted));
+    ImGui::TextUnformatted("Up axis");
+    ImGui::PopStyleColor();
+    ImGui::SameLine(x0 + label_w);
+    ImGui::BeginDisabled(!writable || !m.file_loaded);
+    if (ui::BeginComboStyled("##upaxis", preview, ui::Dp(140.0f))) {
+        struct Opt { UpAxisChoice c; const char* label; };
+        const Opt opts[] = {{UpAxisChoice::Auto, auto_label.c_str()}, {UpAxisChoice::Y, "Y-up"}, {UpAxisChoice::Z, "Z-up"}};
+        for (const Opt& o : opts)
+            if (ImGui::Selectable(o.label, m.up_choice == o.c) && m.up_choice != o.c) RolesSetUpAxis(o.c);
+        ui::EndComboStyled();
+    }
+    ImGui::EndDisabled();
+}
+
 // Story 10-3e -- + Role: a new role from the typed name.
 void RolesCreate(const std::string& name)
 {
@@ -2948,6 +2993,10 @@ void RolesWindow(const TaggingModel& m)
             label_w = std::max(label_w, ImGui::CalcTextSize(l.c_str()).x);
         }
         label_w = std::min(label_w + ui::Dp(12.0f), std::max(ui::Dp(80.0f), inner_w * 0.45f));
+
+        // The skeleton's Up axis (per skeleton, in roles.txt like the roles).
+        RolesUpAxisRow(m, writable, label_w);
+        ImGui::Dummy(ImVec2(0.0f, ui::Dp(2.0f)));
         const float src_w = ImGui::CalcTextSize("auto").x + ui::Dp(10.0f);
         const float x_w = fh;  // the ✕ column (empty on built-in and foreign rows)
         const char* group = nullptr;

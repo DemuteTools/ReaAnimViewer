@@ -64,6 +64,11 @@ struct TaggingModel {
     std::vector<std::string> bone_names;
     std::vector<int>         bone_parents;  // per bone: its parent (-1 = root), for joint angles
     std::vector<int>         role_to_bone;  // indexed by Role (-1 = no bone)
+    // The Up axis the file was loaded with (asset_loader.h CpuAsset): the setting and the rotation
+    // applied, and what Auto finds (its label in the menu), for the Skeleton & roles window.
+    UpAxisChoice             up_choice = UpAxisChoice::Auto;
+    UpAxisRotation           up_rotation = UpAxisRotation::None;
+    UpAxisGuess              up_guess = UpAxisGuess::None;
     // Story 10-3e: the user's roles (roles.txt, for every project), the non-built-in role keys
     // the item's rules read (in first-use order; a colleague's role may be in no list), and
     // the bone of each (key -> bone, -1 = none) on this skeleton: list keys and rule keys.

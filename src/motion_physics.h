@@ -184,8 +184,12 @@
 // Story 10-9a-3: both carry the foot (PhysicsEvent::side L / R) and the part (FootPart) that
 // leaves last / touches first. Feet within jump_tie_s of each other (a two-footed take-off or
 // landing: the parts' 8 ms smoothing does not order them) tie, and a tie keeps the first foot
-// (L), at its own last part to leave / its own step: one event. Looping clips: as the other
-// events.
+// (L), at its own last part to leave / its own step: one event. Story 10-9m: at a landing, the
+// other foot touching more than jump_land_apart_s after the first (jump_land_apart_max_s at most:
+// later, it is a step after a one-foot landing) lands apart, a second Land on that foot at its
+// own step (its first part to touch); together (jump_land_apart_s at most), the Land's span
+// [start_s, end_s] reaches the other foot's step (Land replaces the steps over it). A take-off keeps one Jump (the last foot to leave): the
+// staggered take-offs' first foot is a lift-off. Looping clips: as the other events.
 //
 // Running strides (story 10-9a-4): a run's flights (both feet off each stride, longer as it
 // speeds up: Treadmill Running's sprint flies 154-162 ms at -1 g, which Detect's raise of the
@@ -443,6 +447,21 @@ struct PhysicsParams {
     // Attack, Jump_Small, Standing Jump), staggered ones 60 ms or more (Standing Jump02, Jump
     // Away); landings 13 ms or more apart. Not moved by the sensitivity.
     double     jump_tie_s = 0.010;
+    // Story 10-9m: a landing whose second foot touches more than jump_land_apart_s after the first
+    // (and jump_land_apart_max_s at most) gives that foot its own Land (s). Measured (first foot ->
+    // second foot's step): two-footed landings together 3-12 ms (Jump Attack, Jumping Down,
+    // Jump_Small, Standing Jump02, AirPunch's first) and 30 ms (Standing Jump), apart 62 ms
+    // (AirPunch's 1.54 s, Antho: two impacts); one-foot landings whose other foot steps after
+    // 115 ms (Jumping Down_Calm, a confirmed step) to 186-234 ms (the running jumps). Take-offs
+    // keep one Jump: a staggered take-off's first foot is a confirmed lift-off (Standing Jump02
+    // 64 ms, Jumping Down 25 ms). Not moved by the sensitivity. Review 10-9m: the upper bound is a
+    // time, not the hips (Jumping Down_Calm's confirmed step lands with the hips still falling at
+    // 96 % of their landing speed and the first foot down, as AirPunch's second foot, 75 %): a
+    // running stride after a landing comes 179 ms or more later, the first foot leaving before it
+    // (a stride's flight); a step under 90 ms would be over 11 steps a second. Arms Land reads
+    // jump_land_apart_max_s too (one Arms Land per landing).
+    double     jump_land_apart_s = 0.040;
+    double     jump_land_apart_max_s = 0.090;
     // Story 10-9a-4: a running stride's flight is no jump (see "Running strides" above): a
     // neighbouring flight one single-foot stance away (the stance this long at most, s) lasting at
     // least this flight / jump_stride_ratio. Measured (240 Hz dumps): consecutive stride flights
@@ -470,6 +489,355 @@ struct PhysicsParams {
     // running jumps (Running Jump Over Hole's 4.37) keep their flight.
     double     jump_impulse_max_speed = 2.2;
     double     jump_impulse_smooth_s = 0.040;  // the acceleration's smoothing (Gaussian sigma, s)
+    // Story 10-9g: the gear jolts (see JoltEvents). The centre of mass's acceleration peak (g) an
+    // impact must reach (the sensitivity divides it), the window around the impact it is read in
+    // (s, before / after the contact), its smoothing (Gaussian sigma, s), and the impacts closer
+    // than jolt_merge_s that make one jolt (the earliest's time, the highest peak). 1 g = the
+    // ground pushing with twice the body's weight: running peaks at 2-3 body weights, walking at
+    // 1.1-1.3 (vertical ground reaction force). Measured on the fixtures (JoltAccelerationG peak
+    // per impact, 20 ms smoothing): jump landings 1.33-6.26 g (Running Jump Over Hole 1.33,
+    // Jumping Down 1.51, Standing Jump 2.10, Jump Attack 6.26); running steps 0.65-3.2 g (Slow Run
+    // 1.46 / 1.89, Treadmill Running 1.6-3.2, Two Cycle Sprint 1.66-2.43, Great Sword Run 0.93 /
+    // 1.11, the strafes 0.65-1.12); walks 0.05-0.54 g (Walking 0.15 / 0.20, Catwalk 0.11-0.36,
+    // Walk With Briefcase 0.39 / 0.43, Ascending Stairs 0.51 / 0.54), climbs 0.07-1.00. At 1 g
+    // every landing and most running steps jolt, no walk; the sensitivity (/ f) takes it to 0.5 g
+    // at 100 % (brisk steps, stairs) and 2 g at 0 % (hard landings, sprints). The smoothing moves
+    // the peaks (Slow Run 1.46 g at 20 ms, 1.62 at 10, 1.04 at 40): 20 ms sits between the
+    // parts' 8 ms and the push-off's 40. Window: the step time lags the hips' deceleration by up
+    // to 30 ms; the deceleration lasts 50-150 ms after it.
+    double     jolt_min_g = 1.0;
+    double     jolt_before_s = 0.030;
+    double     jolt_after_s = 0.150;
+    double     jolt_smooth_s = 0.020;
+    double     jolt_merge_s = 0.150;
+    // Story 10-9f: the body spins (auto_types_spin.cpp). The turn segmentation of gait studies
+    // (R[1][12]): the hip line's yaw rate above spin_start_dps starts a spin, it runs while the
+    // rate stays at spin_end_dps or more in the same direction, and it is kept when it sweeps
+    // spin_min_deg at least (the sensitivity divides the sweep only; Detect never raises it). The yaw is
+    // smoothed over spin_smooth_s (Gaussian sigma) first: measured on the fixtures, 50 ms keeps
+    // the timing of Hip Hop Dancing's four turns (98-111 deg) and drops Climbing Up Wall's 46 deg
+    // pelvis twist (no smoothing: 46 deg); a walk's hip sway sweeps 21 deg at most.
+    double     spin_start_dps = 15.0;
+    double     spin_end_dps = 5.0;
+    double     spin_min_deg = 45.0;
+    double     spin_smooth_s = 0.050;
+    // Story 10-9h: a twist is no spin. Two spins turning opposite ways, the second starting within
+    // spin_twist_gap_s of the first's end, sweeping within spin_twist_ratio of each other (the
+    // hips turning out and back: a punch's hip drive, 60-123 deg there, back-to-back 0.01-0.22 s
+    // apart), are neither. A turn and a much smaller turn back (Capoeira's 220 deg roue then 56)
+    // stay spins; turns apart (Hip Hop Dancing's, ~1 s apart) too.
+    double     spin_twist_gap_s = 0.250;
+    double     spin_twist_ratio = 2.5;
+    // Story 10-9e: foot taps and drags (FootTapEvents, FootDragEvents, foot_taps.h). A tap is a
+    // toe contact (ball or tip) of tap_max_s at most, the heel up (higher above that part than in
+    // the foot's flat pose by tap_heel_rise, leg) and the other foot down the whole time (it
+    // carries the body), its same part at the same support height (within tap_floor_height,
+    // leg: the floor the body stands on). The sensitivity multiplies tap_max_s. Measured on the
+    // fixture dumps (default analysis): no foot contact of 300 ms or less has the other foot down
+    // at any sample (the sprints' toe-only stances, 117-167 ms on Treadmill Running and Two Cycle
+    // Sprint, are single supports), so a walk or a run gives no tap.
+    double     tap_max_s = 0.150;
+    double     tap_heel_rise = 0.03;
+    double     tap_floor_height = 0.03;
+    // Story 10-9i: heel taps (HeelTapEvents, heel_taps.h): the heel rises over the ball (both over
+    // their floors) by heel_tap_min_rise at least (leg) and comes back within heel_tap_land of its
+    // floor, falling at heel_tap_min_speed at least (leg/s), the heel in contact throughout and
+    // the ball in contact within heel_tap_ball_height of its floor, that floor within
+    // heel_tap_floor of the body's (BodyTrack::floor_y). The sensitivity divides
+    // heel_tap_min_rise. Measured on the fixture dumps (spec 10-9i): Hip Hop Dancing's heel drops
+    // rise 0.017-0.050 leg over the ball and fall at 0.12-0.34 leg/s; the punches' and the
+    // weight shifts' heel lifts rise 0.004-0.012 (Fist Fight 0.012); the climbs' and the crawl's
+    // feet rest on holds or tiptoes 0.2-1.9 leg over the floor.
+    double     heel_tap_min_rise = 0.013;
+    double     heel_tap_min_speed = 0.06;
+    double     heel_tap_ball_height = 0.02;
+    double     heel_tap_land = 0.003;
+    double     heel_tap_floor = 0.03;
+    double     heel_tap_hold_s = 0.100;  // then rests within heel_tap_land of its floor this long
+    // A drag is the toe (ball or tip) sliding on its support during a swing: the heel off the
+    // ground, the toe part not in contact (it moves), within drag_height (leg) above or below the
+    // support of its latest contact, at drag_speed to drag_max_speed (leg/s, horizontal, ground
+    // frame), for drag_min_s at least over drag_min_dist (leg) at least; runs drag_gap_s apart or
+    // less (the heel still off) are one. The sensitivity divides drag_min_s. Measured on the
+    // fixture dumps (spec 10-9e): the knee crawl (246 ms), the one-knee kneel (375 ms, its two
+    // runs 100 ms apart joined) and its stand-up (179 ms) drag; no walk or run drags at the
+    // default, the longest such run on one is 79 ms (Walking, Catwalk: found from 67 %). Within
+    // 0.8 cm of the support (drag_height) a swing skims the floor only at toe-off and landing;
+    // past 2 leg/s the toe is swinging.
+    double     drag_height = 0.008;
+    double     drag_speed = 0.5;
+    double     drag_max_speed = 2.0;
+    double     drag_min_s = 0.100;
+    double     drag_min_dist = 0.08;
+    double     drag_gap_s = 0.100;
+    // Story 10-9b: body contacts (see BodyContactEvents). A knee, elbow or the hips touch when they
+    // come to rest (segmented as a hand: contact speed, switch cost, min contact) while low over
+    // the floor ("stationary and low", HuMoR's knee / hand rule, research d3); heights in leg
+    // lengths above the floor, of the joint centres. Measured on the fixtures (the knee joint):
+    // kneeling rests at 0.12-0.14 (Kneel_1knee), 0.09 (Kneeling Down To Crouch), crawling -0.05 to
+    // 0.06; the lowest knee elsewhere 0.15 moving at 0.4-0.8 leg/s (Jump Attack's lunge), 0.17 at
+    // 1+ leg/s (Running Crawl, never at rest), 0.28 (Standing Jump02), 0.32 (Crouched Walking).
+    // HuMoR's 0.08 m (0.09 leg) misses the Kneel clip's knee: 0.20. An elbow's centre sits closer
+    // to its skin (a forearm flat on the floor: about 0.05 leg): 0.12; no fixture rests on its
+    // elbows (Jump Away's lie on the back: 0.18-0.24, crawling 0.26+). The descent: the kneels
+    // and crawls come down at 0.5-1.0 leg/s, Jump Away's legs stop sliding at 0.1: 0.3.
+    double     knee_contact_speed = 0.4;     // leg/s (the Knee sensitivity multiplies it)
+    double     elbow_contact_speed = 0.4;    // leg/s (the Elbow sensitivity multiplies it)
+    double     sit_contact_speed = 0.4;      // leg/s, the hips (the Sit sensitivity multiplies it)
+    double     body_switch_cost = 10.0;      // samples of clear evidence (240 Hz), as the hands'
+    double     body_min_contact_s = 0.150;   // a shorter rest is no contact
+    double     body_min_descent = 0.3;       // leg/s: a knee / elbow contact comes down at this speed at least
+    double     body_stop_frac = 0.2;         // a knee / elbow is timed where its downward speed falls to this x the descent's peak
+    double     knee_ground_height = 0.20;    // leg
+    // A knee landing that slides on (a low crawl drags its knees at 0.5-1.3 leg/s, too fast for
+    // the contact speed): the knee comes within knee_land_height of the floor (re-armed above 1.5
+    // x it) after a descent of knee_land_descent at least (over fall_window_s), timed where its
+    // downward speed falls to body_stop_frac of that peak, sliding at knee_land_max_hspeed at most
+    // there (Jump Away's knees hitting the floor in its slide: 2.1-2.6), and no counted Knee of that
+    // side within knee_land_merge_s (the contact gives it). Story 10-9h, measured: crawls' and the
+    // hands-and-knees landing's knees 0.02-0.10 leg high, descents 0.58-3.84 leg/s; the slow
+    // kneels 0.31-0.34 (counted by their contacts).
+    double     knee_land_height = 0.10;      // leg
+    double     knee_land_descent = 0.5;      // leg/s
+    double     knee_land_max_hspeed = 1.6;   // leg/s
+    double     knee_land_merge_s = 0.200;
+    double     elbow_ground_height = 0.12;   // leg
+    double     body_floor_pct = 5.0;         // the floor: this percentile of the lowest foot part's height
+    // Sit: the hips at rest below sit_max_height, the chest at least sit_min_upright above them,
+    // at least sit_min_offset (horizontal) from the feet, no knee down, for sit_min_s. A squat
+    // must keep the hips over the feet to balance (Kneeling Down To Crouch 0.04, Kneel_1knee
+    // 0.05-0.08 leg), a chair holds them a thigh behind (about 0.5 leg); a lying or crawling
+    // trunk has its chest 0.1-0.2 leg over the hips, a standing or kneeling one 0.35+. No fixture
+    // sits: chosen from these, checked on synthetic clips only.
+    double     sit_max_height = 0.75;        // leg
+    double     sit_min_upright = 0.30;       // leg
+    double     sit_min_offset = 0.25;        // leg
+    double     sit_min_s = 0.300;
+    // Fall: the trunk (the lower of the hips and the chest) comes within fall_height of the floor
+    // falling at fall_min_speed at least over the fall_window_s before its descent stops (the
+    // Fall sensitivity divides fall_min_speed). Measured: Jump Away lands on its back with the
+    // hips at 0.11 leg falling at 3.4 leg/s; the lowest trunk elsewhere is 0.44 (Kneeling Down To
+    // Crouch's hips), 0.47 (crawling), 0.48 (Jumping Down's landing crouch).
+    double     fall_height = 0.35;           // leg
+    double     fall_min_speed = 1.0;         // leg/s, downwards
+    double     fall_window_s = 0.300;
+    double     fall_stop_speed = 0.25;       // leg/s: the descent has stopped (vertical speed above -this)
+    // Story 10-9d: claps and hand on body (hand_touch.h, "Touches"). A touch is a hand coming
+    // within reach of the other hand (clap) or of a body bone's segment (hand on body) at speed,
+    // then stopping against it. Reach (leg lengths, from the hand bone's origin, the wrist, to the
+    // other wrist / the segment's axis), the approach (the peak closing speed, leg/s, the
+    // sensitivity divides it), the stop (the relative speed falls to touch_stop_frac x that peak)
+    // and its abruptness (the stop within this long of the braking's start, s). See hand_touch.h
+    // for the values measured on the fixtures. Not moved by the sensitivity: the stop and the
+    // window.
+    double     clap_reach = 0.18;
+    double     clap_min_speed = 1.5;
+    double     clap_stop_s = 0.150;
+    double     body_reach = 0.22;
+    double     body_min_speed = 1.5;
+    double     body_stop_s = 0.100;
+    double     touch_stop_frac = 0.25;
+    double     touch_window_s = 0.300;  // the approach's peak is searched this far before the stop
+    // Hand on body: the hand itself makes the approach, its ground-frame speed over the approach
+    // at least this x the closing speed. A body rising past a hand held still (a climb's last
+    // pull: Climbing_Large's hand 0.2 leg/s, the closing 2.5) is no touch; a slap's hand moves
+    // at 1.1-1.7 x the closing speed (Hip Hop Dancing 1.74 / 1.54, Pistol Equip 4.6 / 2.8).
+    double     body_hand_frac = 0.5;
+    // Story 10-9c: swings, kicks and punches (WhooshEvents, motion_whoosh.cpp). The peak speed of
+    // a hand or foot relative to the torso (leg/s) a whoosh must reach, per type (the sensitivity
+    // divides it); the share of the peak that bounds its start and end; the relative speed's
+    // smoothing (Gaussian sigma, s); a kick's foot at the peak: its height above the other foot
+    // and its distance from the up leg (leg: raised on an extended leg); a punch's share of its
+    // speed along the shoulder -> hand line, extending. Measured on the fixtures (57 clips, spec
+    // 10-9c): hands relative to the torso reach 1-2.5 leg/s walking and climbing, 4-5.7 running
+    // and sprinting (Sword And Shield Run 5.72), 5-7.6 swinging the arms into a jump (Standing
+    // Jump 7.59), Jump Attack's strike 8.03; 7.0 keeps every run. Running feet whip at 8-14 leg/s
+    // relative to the torso, folded (up leg -> foot 0.56-0.94 leg when 0.4 leg up or more) or low
+    // (0.20-0.30 leg up when extended to 1.0-1.06): a raised extended foot is a kick.
+    // Punch (story 10-9h, settled on the Fight_* fixtures, 11 straight punches): not a speed peak
+    // but an extension: the hand's speed along the shoulder -> hand line stays positive over a
+    // run, peaks at punch_speed at least (leg/s; the sensitivity divides it; measured 2.34-4.69),
+    // where it is at least punch_radial_frac of the hand's speed (0.45-0.74; a swing that also
+    // opens the arm, Lvl_TopDown's 14.7 leg/s strike, 0.17), the arm goes from at most
+    // punch_start_reach of its length (0.33-0.58) to at least punch_end_reach (0.92-1.00), and
+    // ends no lower than punch_min_rise (the shoulder -> hand direction's vertical share; -0.42
+    // to +0.38 on the punches; an arm reaching down to a support or for balance, -0.68 to -0.98)
+    // and no higher than punch_max_rise (review 10-9h: a climb's arm reaching up for the next
+    // hold opens as a punch does, +0.78 to +0.99, Climbing A Rope's at 1.81 leg/s, a Punch from
+    // sensitivity 57 %; the punches end at +0.39 at most).
+    // The arm's length: shoulder -> elbow + elbow -> hand (medians), else the hand's farthest
+    // reach. Elsewhere: runs, jumps, climbs, strafes, claps: 2.36 leg/s at most, and those fail
+    // the start, the end or the rise.
+    double     kick_speed = 6.0;
+    double     swing_speed = 7.0;
+    double     punch_speed = 2.0;
+    double     whoosh_edge_frac = 0.25;
+    double     whoosh_smooth_s = 0.020;
+    double     kick_min_height = 0.5;
+    double     kick_min_reach = 1.0;
+    double     punch_radial_frac = 0.4;
+    double     punch_start_reach = 0.65;
+    double     punch_end_reach = 0.87;
+    double     punch_min_rise = -0.6;
+    double     punch_max_rise = 0.6;
+    // Story 10-9k: the arms of a jump (auto_types_arm_jump.cpp). Per take-off (Jump's events) and
+    // hand, the fastest speed peak of the hand relative to the torso within arm_jump_before_s
+    // before to arm_jump_after_s after it, at arm_jump_speed at least (leg/s; the sensitivity
+    // divides it), the hand not touching, the arm ending its run higher than it started (thrown
+    // up into the take-off); per landing (Land's events), the same within arm_land_before_s /
+    // arm_land_after_s at arm_land_speed, the arm coming down. Measured on the 16 jump clips
+    // (spec 10-9k): the arms thrown into a take-off peak 0.03-0.18 s before it to 0.12 s after,
+    // 4.6-8.2 leg/s (a slow one, Jumping's right arm, 3.5); at a landing 0.07 s before it to
+    // 0.17 s after, 3.1-9.2 leg/s. A running arm swings at 3-6 leg/s: the landing window stays
+    // short (a running jump's next stride swing, 0.18-0.24 s after, is outside), and 2.5 would add
+    // two arms barely moving (2.9 leg/s).
+    double     arm_jump_speed = 4.0;
+    double     arm_jump_before_s = 0.30;
+    double     arm_jump_after_s = 0.15;
+    double     arm_land_speed = 3.0;
+    double     arm_land_before_s = 0.10;
+    double     arm_land_after_s = 0.20;
+    // Story 10-9o: Punch is any fist blow (straight, hook, uppercut, hammer fist; hitting or in the
+    // air), marked where the arm stops. Straight (motion_whoosh.cpp): the extension runs split where
+    // the extending speed dips under punch_split_frac of the run's peak (a wind-up, then the blow:
+    // Fist Fight's left 0.52-0.65 then 0.78); the hand moving forward at its peak (its velocity
+    // relative to the torso, its share along the body's facing at punch_min_fwd at least: the air
+    // and shield clips' arms dropping at the end of a take, -0.45..+0.08, the Kyokushin punches
+    // +0.53..+0.96; read at the hand's fastest or at its fastest opening); the arm's most open
+    // read up to punch_end_after_s after the marker span's end (an arm
+    // dropping after the blow does not move it), at punch_end_reach of its length at least (was
+    // 0.90: 0.87 keeps 5 more Kyokushin shield punches, whose arm stops at 0.83-0.90 on the pad;
+    // Fist Fight's right 3.52, a Swing for Antho, opens to 0.85 only).
+    // The stop: the first sample from the hand's speed peak where the arm reaches
+    // punch_stop_reach_frac of its farthest reach within punch_stop_window_s after the peak, or
+    // its speed falls under punch_stop_frac of the peak (an arc blow: that share only). Kyokushin's
+    // punches (10-13a): the peak sits 62 ms before full extension in the air, 21 ms before the
+    // contact on a shield, 25 ms on an opponent; the hand slows as sharply in the air as on a pad,
+    // so no rule fits both within 15 ms. Searched (spec 10-9o): speed share alone, reach stops
+    // growing, a share of the farthest reach, the elbow stopping, the deceleration peak, and
+    // their min / max; this one gives the smallest worst mean over the air, shield, opponent and
+    // the game clips' full-extension drafts: -14 / +27 / +28 / -33 ms (the first build's
+    // speed 0.6 or reach growing: -26 / +17 / +12 / -50).
+    // Arc (auto_types_punch.cpp, 10-9n's Strike): a hand speed peak relative to the torso of
+    // punch_arc_speed at least (leg/s; the sensitivity divides it) whose speed falls under
+    // punch_arc_stop_frac of the peak within punch_arc_stop_s after it, and that hits (under
+    // punch_hit_frac within punch_hit_s, then under punch_rebound_frac for punch_rebound_s: a
+    // hand coming straight back is a reversal) or travels an arc in front (the arm raised at the
+    // peak, the shoulder -> hand direction's vertical share at punch_arc_min_rise at least, and
+    // the hand moving forward, at punch_min_fwd at least). A clap or a hand on body within
+    // punch_touch_s of the run is that touch. Measured on the fixtures (spec 10-9n): the blows
+    // 5.4-14.9 leg/s (the uppercut 6.47), stopping to 30 % within 0.05-0.15 s; the air blows' arm
+    // at -0.38..+0.03, forward +0.63..+0.96; the hits down to 10-29 % within 70 ms; a
+    // follow-through (Armada, Roue) takes 0.20-0.27 s to stop, a counter-arm pull (AirPunch R)
+    // moves backward (-0.95), running arms and jump swings pass the bottom of the arc
+    // (-0.7..-1.0); a hit's rebound: a blade in the floor 13-15 %, a feint or a dance pop 65-162 %.
+    // Swing (story 10-9o): a swing of a hand moving backward at its peak (forward share under 0)
+    // within swing_counter_s of the other hand's punch is the counter-arm pulled back: none
+    // (AirPunch R 1.242, 16 ms from the left hammer fist).
+    double     punch_split_frac = 0.5;
+    double     punch_min_fwd = 0.3;
+    double     punch_end_after_s = 0.05;
+    double     punch_stop_frac = 0.4;
+    double     punch_stop_reach_frac = 0.99;
+    double     punch_stop_window_s = 0.2;
+    double     punch_arc_speed = 5.0;
+    double     punch_arc_stop_s = 0.175;
+    double     punch_arc_stop_frac = 0.3;
+    double     punch_hit_s = 0.07;
+    double     punch_hit_frac = 0.32;
+    double     punch_arc_min_rise = -0.5;
+    double     punch_touch_s = 0.10;
+    double     punch_rebound_s = 0.10;
+    double     punch_rebound_frac = 0.55;
+    double     swing_counter_s = 0.10;
+    // Story 10-9o: an arc in the air ending with the hand's rise above punch_arc_max_end_rise is a
+    // guard raised (Fist Fight's left 0.787 ends at +0.30; the elbow blow +0.11, the hook -0.12,
+    // the uppercut -0.17, the hammer fist -0.64); a clap after which the hands stay within punch_hold_gap leg of
+    // their distance for punch_hold_s is a hold (ElbowPunch: 0.45 s; the claps part within
+    // 0.05-0.09 s), not a clap that ends a blow.
+    double     punch_arc_max_end_rise = 0.2;
+    // Story 10-9o: a straight blow whose opening is not the hand's main motion (its radial speed
+    // under punch_speed or under punch_radial_frac of the hand's): the elbow opens punch_open_deg
+    // at least over the run; under punch_speed, the hand at punch_arc_speed and the elbow ending at
+    // punch_open_end_deg at least. Fist Fight's left 3.005 (Antho's Punch L): radial 1.12 leg/s,
+    // hand 9.7 leg/s, the elbow 64 -> 163 deg.
+    double     punch_open_deg = 40.0;
+    double     punch_open_end_deg = 150.0;
+    // Story 10-9o: a blow that hits brakes on the target with the elbow still bent; one in the air
+    // brakes itself while the arm straightens. When the hand has slowed to punch_contact_brake_frac
+    // of its peak speed with the elbow still under punch_contact_elbow_deg, and the elbow never
+    // passes punch_contact_max_elbow_deg within punch_stop_window_s of the peak, the blow hits:
+    // its stop is where the speed first falls under punch_contact_frac of the peak (on the raw
+    // Kyokushin markers the fist is at 86-90 % of its peak at the contact, then brakes at ~13 g on
+    // a shield, ~5 g on a body; this share's first crossing is the contact, shield 0 ms, opponent
+    // +2 ms). Else the stop stays the air one (the arm all but fully open or the speed under
+    // punch_stop_frac). Measured on RAV's smoothed speed (Kyokushin S01, 12 subjects): the elbow
+    // at 70 % of the peak speed is 123-134 deg in the air (10th-90th pct), 99-129 on a shield,
+    // 113-139 on an opponent, so only the clearly bent ones read as hits; shield +27 -> +14 ms,
+    // opponent +28 -> +25, air and the game clips unchanged. Wider (a 125 deg cut) or an elbow-stop
+    // air branch moved more shield punches but sent 10-30 % of the air and game ones 40+ ms off.
+    double     punch_contact_brake_frac = 0.7;
+    double     punch_contact_elbow_deg = 112.0;
+    double     punch_contact_max_elbow_deg = 150.0;
+    double     punch_contact_frac = 0.9;
+    double     punch_hold_s = 0.25;
+    double     punch_hold_gap = 0.05;
+    // Story 10-12e: the body moves (auto_types_body_move.cpp), on the hips' height above the
+    // lowest foot (PhysicsAnalysis::hips_feet) and the trunk's forward fold (trunk_fold_deg), both
+    // read while a foot is down (a flight is skipped) and smoothed over body_move_smooth_s (sigma).
+    // A move starts where the curve's rate passes its start speed and runs back and forward while
+    // the rate stays at its end speed or more the same way; moves the same way with a pause of
+    // body_move_merge_s at most between them are one; a move counts when the curve changes by its
+    // minimum (the type's sensitivity divides it). Crouch / Stand Up: the hips down / up by
+    // crouch_min_drop / stand_min_rise (leg), with both feet down over body_move_min_support of
+    // the move at least (a climb pushes on one foot while the other steps up: Climbing Up Wall
+    // 0.00, the real moves 0.30-1.00). Bend / Rise: the trunk folds forward / straightens by
+    // bend_min_deg / rise_min_deg, whatever the hips do (Antho 2026-11-18: a stand-up that
+    // straightens the trunk gives Stand Up and Rise, each type on its own signal).
+    // Measured 2026-11-18 on the 64 bench clips: the moves' peak hips speed 0.6-3.7 leg/s, their
+    // drop or rise 0.21-0.74 leg; the trunk's fold 20-116 deg at 70-230 deg/s; idles, walks, runs
+    // and strafes give none (walking's forward lean drifts 20-24 deg at 36-48 deg/s: the trunk's
+    // start rate sits above).
+    double     body_move_smooth_s = 0.040;
+    double     body_move_merge_s = 0.150;
+    double     body_move_start_speed = 0.30;   // leg/s
+    double     body_move_end_speed = 0.06;     // leg/s
+    double     body_move_min_support = 0.25;   // share of the move with both feet down
+    double     crouch_min_drop = 0.20;         // leg
+    double     stand_min_rise = 0.20;          // leg
+    double     trunk_start_dps = 60.0;
+    double     trunk_end_dps = 10.0;
+    double     bend_min_deg = 20.0;
+    double     rise_min_deg = 20.0;
+    // Story 10-12e-2: the dash (auto_types_body_move.cpp), a burst of travel speed, on the hips'
+    // horizontal speed in the ground frame (hips_vh, so an in-place and a root-motion clip read
+    // alike) smoothed over dash_smooth_s (sigma, every sample, flights included) and its rate (the
+    // acceleration, leg/s^2). A burst starts where the acceleration passes dash_start_acc and runs
+    // back and forward while it stays at dash_end_acc or more; bursts with a pause of
+    // dash_merge_s at most between them are one; it counts when the speed gains dash_min_gain
+    // (leg/s; the sensitivity divides it) within dash_gain_window_s, unless no foot is down within
+    // dash_flight_tol_s of its peak acceleration (a jump's flight swings the hips 0.5-1.5 leg/s:
+    // Jump_WhileRunning, JumpingOverObstacle, flights of 0.4-0.6 s; a running stride's own flight
+    // is ~0.1 s, so a mid-run dash peaking in it still has a foot down close by). On a clip that does not loop, dash_edge_sigmas x dash_smooth_s at each
+    // end is not read (the first and last raw samples are wrong). Its stop (Dash Stop): when the
+    // speed falls by the burst's minimum gain or more in a braking that starts within
+    // dash_stop_window_s after the burst and before the next dash (a deceleration past
+    // dash_start_acc, running while it stays at dash_settle_acc or more), where that braking ends
+    // (the halt, the speed settled); otherwise where the burst ends (its speed plateaus).
+    // Measured 2026-11-18 on the 66 bench clips (sigma 100 ms, the detector's own gain within
+    // 0.6 s inside a burst): steady strides gain 0.86 leg/s at most (Two Cycle Sprint; read as a
+    // loop, 0.78, Running Crawl; Sword And Shield Run 0.65, walks under 0.5) at up to 4 leg/s^2;
+    // the real bursts gain 1.02-3.14 (Dance_Armada, Jump Away) at 3.4-10 leg/s^2.
+    double     dash_smooth_s = 0.10;
+    double     dash_start_acc = 1.5;           // leg/s^2
+    double     dash_end_acc = 1.0;             // leg/s^2
+    double     dash_min_gain = 1.0;            // leg/s
+    double     dash_gain_window_s = 0.6;
+    double     dash_merge_s = 0.15;
+    double     dash_edge_sigmas = 2.0;
+    double     dash_stop_window_s = 1.0;
+    double     dash_settle_acc = 0.3;          // leg/s^2
+    double     dash_flight_tol_s = 0.08;
 };
 
 // One contact of a part, in samples [start, end).
@@ -540,6 +908,42 @@ struct HandTrack {
     std::vector<Scuff>  pivots;               // part -1; every resting hand's (HandEvents filters)
 };
 
+// Story 10-9b: the body parts that touch the ground. knee / elbow / hips: segmented as a hand
+// (their own contact speed, PhysicsParams::body_switch_cost) where they are low enough (knee /
+// elbow: knee_ground_height / elbow_ground_height; hips: sit_max_height), free above; chest: its
+// heights and speeds only (the chest role, else the spine). Heights (PartTrack::y) in the ground
+// frame, metres; `floor_y` the floor (body_floor_pct of the lowest foot part's height).
+struct BodyTrack {
+    bool                has_floor = false;
+    double              floor_y = 0.0;      // m
+    std::string         floor_missing;      // !has_floor: why ("no foot bone")
+    PartTrack           knee[2];            // L, R
+    PartTrack           elbow[2];           // L, R
+    PartTrack           hips;
+    PartTrack           chest;
+    std::vector<double> hips_feet;          // per sample: the hips' horizontal distance to the feet's middle (leg); empty without
+};
+
+// Story 10-9c: one limb's motion relative to the torso, per analysed sample (empty when not
+// present): its speed relative to the torso (leg/s; a foot: its fastest present part's, `part`
+// names it), its speed along the anchor -> limb line (leg/s, + = extending; a hand only), the
+// anchor -> limb distance (leg; the anchor is the shoulder for a hand, the up leg for a foot,
+// else the torso), and a foot's height above the other foot's lowest present part (leg; 0
+// without the other foot).
+struct WhooshTrack {
+    bool                present = false;
+    std::string         missing;
+    std::vector<double> speed;
+    std::vector<double> radial;
+    std::vector<double> reach;   // the anchor -> limb distance (leg; a foot: its fastest part's)
+    std::vector<double> rise;    // a hand: the shoulder -> hand direction's vertical share (-1 down .. +1 up)
+    std::vector<double> arm_len;    // a hand: shoulder -> elbow + elbow -> hand (leg); empty without an elbow
+    std::vector<double> elbow;      // a hand: the elbow's angle (shoulder - elbow - hand, degrees, 180 = straight;
+                                    // smoothed as the speed); empty without a shoulder and an elbow
+    std::vector<double> height;
+    std::vector<int>    part;
+};
+
 struct PhysicsAnalysis {
     bool                     ok = false;
     std::string              error;          // !ok: why
@@ -562,6 +966,34 @@ struct PhysicsAnalysis {
     // push-off jumps' running check. Empty with hips_vy.
     std::vector<double>      hips_vh;
     std::string              hips_missing;
+    // Story 10-9f: the hip line's yaw (left up leg -> right up leg seen from above, degrees,
+    // unwrapped, not smoothed; a sample where that line is under half its length from above holds
+    // the previous yaw and is flagged invalid), for the spins. Empty without both up legs
+    // (spin_missing says why).
+    std::vector<double>      hips_yaw_deg;
+    std::vector<char>        hips_yaw_valid;
+    std::string              spin_missing;
+    // Story 10-12e: the body moves' signals, per analysed sample. hips_feet: the hips' height above
+    // the lowest present foot part at that sample (leg; never one floor for the clip: a climb's
+    // feet climb too), empty without the hips or a foot part (hips_feet_missing says why).
+    // feet_down: how many feet have a part in contact (0 = a flight). trunk_fold_deg: the trunk
+    // (the hips -> the neck, else the chest, else the spine) leaning forward of the vertical along
+    // the body's facing (up x the hip line, else the shoulder line), degrees, 0 when upright or
+    // leaning back (a lean to the side counts nothing); empty without them (trunk_missing).
+    std::vector<double>      hips_feet;
+    std::vector<char>        feet_down;
+    std::string              hips_feet_missing;
+    std::vector<double>      trunk_fold_deg;
+    std::string              trunk_missing;
+    BodyTrack                body;           // story 10-9b
+    // Story 10-9d: every physics role's position (m, smoothed as the parts; indexed by Role, empty =
+    // no bone), for the touches (hand_touch.h). Analysed track samples.
+    std::vector<std::vector<Vec3d>> role_pos;
+    // Story 10-9c: the whooshes' limbs (WhooshTrack), hands L / R and feet L / R, and why the
+    // torso is missing ("" = found: the chest, else the spine, else the hips).
+    WhooshTrack              whoosh_hand[2];
+    WhooshTrack              whoosh_foot[2];
+    std::string              torso_missing;
     // The clip inside the analysed track (story 10-8i): looping, the track is three cycles and
     // the clip is its samples [window_first, window_first + window_samples); otherwise 0 and
     // `samples`. Per-sample data (PartTrack...) is indexed in the analysed track; the event
@@ -585,8 +1017,19 @@ std::vector<BoneTrack> PhysicsRoleTracks(const std::vector<int>& bone_of_role,
 // hands' rot_world are read (one per sample, else ignored).
 PhysicsAnalysis AnalyseMotion(const std::vector<BoneTrack>& role_tracks, const PhysicsParams& p = {});
 
-enum class PhysicsKind { Step, FootStep, LiftOff, Slide, Pivot, Grab, Release, HandPivot, Jump, Land };
-constexpr int kPhysicsKindCount = 10;  // story 10-9-0: PhysicsMarkerName's rows follow the enum
+// Story 10-9e appends Tap and Drag (foot_taps.h); story 10-9b Knee, Elbow (side L / R), Sit, Fall
+// (side 'B': the body); story 10-9d Clap, HandOnBody (hand_touch.h); story 10-9c Kick, Swing, Punch
+// (motion_whoosh.cpp).
+enum class PhysicsKind { Step, FootStep, LiftOff, Slide, Pivot, Grab, Release, HandPivot, Jump, Land, Jolt, Spin, SpinEnd, Tap, Drag,
+                         Knee, Elbow, Sit, Fall, Clap, HandOnBody, Kick, Swing, Punch,
+                         Crouch, StandUp, Bend, Rise, Dash };
+// Story 10-9f: Spin / SpinEnd, a spin's start / end (side B, start_s / end_s its span, strength =
+// its sweep in degrees; auto_types_spin.cpp). Story 10-12e: Crouch, StandUp, Bend, Rise, the body
+// moves (side B, start_s / end_s the move's span, time_s its start, its fastest sample or its end
+// after the marker the kind asks for; strength its peak speed; auto_types_body_move.cpp). Story
+// 10-12e-2: Dash, a burst of travel speed (side B, start_s / end_s the burst, time_s its start, its
+// fastest gain or its stop; strength its speed gain, leg/s).
+constexpr int kPhysicsKindCount = 29;  // story 10-9-0: PhysicsMarkerName's rows follow the enum
 
 struct PhysicsEvent {
     PhysicsKind kind = PhysicsKind::Step;
@@ -624,6 +1067,46 @@ std::vector<PhysicsEvent> JumpPushOffEvents(const PhysicsAnalysis& a, const Phys
 // Story 10-9a-3: the free-fall take-offs (Kind Jump), by time. Uses p.jump_min_flight_s,
 // p.jump_fall_g and p.jump_freefall_window_s.
 std::vector<PhysicsEvent> JumpFreeFallEvents(const PhysicsAnalysis& a, const PhysicsParams& p = {});
+// Story 10-9g (defined in auto_types_jolt.cpp, the Jolt type's file): the centre of mass's upward
+// acceleration per analysed sample, in g: HipsUpAccelerationG smoothed over p.jolt_smooth_s
+// instead, downward read as 0 (gravity not counted: 0 at a steady speed, 1 g = the ground pushing
+// with twice the body's weight). Vertical only: the horizontal speed's change (hips_vh) peaks at
+// 4-10 g away from any impact on in-place clips (Running Jump_Long 9.9 g, its vertical 0.8 g).
+// Empty without hips.
+std::vector<double> JoltAccelerationG(const PhysicsAnalysis& a, const PhysicsParams& p = {});
+// Story 10-9g: the gear jolts (Kind Jolt, side 'B', part -1), by time: an impact (a foot step or a
+// jump's landing; body contacts once 10-9b lands) whose JoltAccelerationG peak within
+// [-p.jolt_before_s, +p.jolt_after_s] of it reaches p.jolt_min_g, at the impact's time; impacts
+// within p.jolt_merge_s of each other make one (on a loop, through the seam too). Strength = the
+// peak (g).
+std::vector<PhysicsEvent> JoltEvents(const PhysicsAnalysis& a, const PhysicsParams& p = {});
+
+// Story 10-9b: body contacts (src/body_contacts.cpp), by time:
+//   knee / elbow  (side L / R) a counted contact (BodyTrack: at rest and low), never at the clip
+//                 start, lasting body_min_contact_s at least (one the clip end cuts short
+//                 counts), that came down at body_min_descent at least over the fall_window_s
+//                 before it (legs that stop sliding along the floor give none). Timed where the
+//                 part's downward speed falls to body_stop_frac x that peak (it has landed).
+//                 Strength = the peak downward speed (leg/s).
+//   sit           (side B) a counted hips contact (at rest under sit_max_height) lasting sit_min_s,
+//                 its chest sit_min_upright above the hips (not lying), its hips sit_min_offset
+//                 from the feet's middle (something else carries the body: a squat keeps the hips
+//                 over the feet) and no knee in contact over it (a kneel). Never at the clip start.
+//                 Strength = the hips' peak speed before.
+//   fall          (side B) the trunk (the lower of hips and chest) enters fall_height of the floor
+//                 and stops descending (vertical speed above -fall_stop_speed), having fallen at
+//                 fall_min_speed at least within fall_window_s before: a body landing (a fall on
+//                 the back after a free fall). One per stay low (re-armed above 1.5 x fall_height).
+//                 A squat is none: where the descent stops, the chest sit_min_upright above the
+//                 hips with the hips within sit_min_offset of the feet's middle.
+//                 Strength = that peak downward speed.
+// No floor (no foot bone) or no bone for a part: none of its events (BodyContactSummary says why).
+std::vector<PhysicsEvent> BodyContactEvents(const PhysicsAnalysis& a, const PhysicsParams& p = {});
+// "body: knees 2, elbows 0, sits 0, falls 1" plus "; missing: ..." ("body: skipped: <error>").
+std::string BodyContactSummary(const PhysicsAnalysis& a, const std::vector<PhysicsEvent>& ev);
+// Analysed times (time_s, start_s, end_s) as clip times (a loop: its middle cycle), dropping the
+// events outside the clip (story 10-9b: for the event functions outside motion_physics.cpp).
+void PhysicsEventsToClipTime(const PhysicsAnalysis& a, std::vector<PhysicsEvent>& ev);
 
 // The separate step times of one part (side 'L' / 'R'), by `timing` plus `offset_s`.
 std::vector<double> PartStepTimes(const PhysicsAnalysis& a, char side, int part, StepTiming timing, double offset_s);
@@ -650,6 +1133,24 @@ std::string JumpSummary(const PhysicsAnalysis& a, const std::vector<PhysicsEvent
 std::string JumpPushOffSummary(const PhysicsAnalysis& a, const std::vector<PhysicsEvent>& ev);
 // Story 10-9a-3: the free-fall jumps' report: "jumps (free fall): 1", as JumpPushOffSummary.
 std::string JumpFreeFallSummary(const PhysicsAnalysis& a, const std::vector<PhysicsEvent>& ev);
+
+// Story 10-9c (motion_whoosh.cpp): fills the analysis' whoosh tracks from the role tracks it
+// analyses (AnalyseMotion calls it; looping, the unrolled ones).
+void AnalyseWhooshTracks(const std::vector<BoneTrack>& role_tracks, const PhysicsParams& p, PhysicsAnalysis& a);
+// Story 10-9c: the kicks, swings and punches (Kind Kick / Swing / Punch), by time: time_s = the
+// peak (`at_start`: the start), start_s / end_s the span. Kicks above p.kick_speed, swings above
+// p.swing_speed, punches above p.punch_speed. Strength = the peak speed (leg/s).
+std::vector<PhysicsEvent> WhooshEvents(const PhysicsAnalysis& a, const PhysicsParams& p, bool at_start);
+// Story 10-9o: the same, the time each marks: the peak, the start, or (punches only; the others at
+// the peak) the stop. at_start = Start, else Peak.
+enum class WhooshMark { Peak, Start, Stop };
+std::vector<PhysicsEvent> WhooshEvents(const PhysicsAnalysis& a, const PhysicsParams& p, WhooshMark mark);
+// Story 10-9o: a blow that hits (see PhysicsParams::punch_contact_elbow_deg): its stop, the first
+// sample from `peak` where the hand's speed falls under punch_contact_frac of its peak; -1 for a
+// blow in the air (or without an elbow), whose stop stays the caller's.
+int PunchContactStop(const WhooshTrack& h, int peak, double rate, const PhysicsParams& p);
+// "whooshes: kicks 1, swings 2, punches 0" plus "; missing: ..." ("whooshes: skipped: <error>").
+std::string WhooshSummary(const PhysicsAnalysis& a, const std::vector<PhysicsEvent>& ev);
 // One line per event ("   1.234 s  PHY L heel 1.8", a scuff or hand pivot "... (to 1.456 s)"), each with
 // `indent` in front and '\n' after.
 std::string PhysicsEventLines(const std::vector<PhysicsEvent>& ev, const std::string& indent);

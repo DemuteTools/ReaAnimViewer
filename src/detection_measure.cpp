@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "asset_cache.h"  // PluginCpuLoadOptions: the Up axis of roles.txt
 #include "asset_loader.h"
 #include "bone_events.h"
 #include "bone_presets.h"
@@ -266,7 +267,7 @@ void MeasureItem(MediaItem* item, const FootstepsParams& k, ItemRun& run)
         if (r >= lo && r <= hi) ++refs_inside;
     if (foot_skip.empty() && refs_inside == 0) foot_skip = "no REF marker inside the visible part of the item";
 
-    const CpuLoadResult loaded = LoadCpuAsset(path);
+    const CpuLoadResult loaded = LoadCpuAsset(path, PluginCpuLoadOptions());  // the Up axis of roles.txt
     if (!loaded.asset) {
         run.skipped = "could not load: " + (loaded.hint.empty() ? loaded.detail : loaded.hint);
         return;

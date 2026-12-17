@@ -9,7 +9,18 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # The REAPER-only parts of shared sources stay out (they test _WIN32, which MSVC also defines here).
 add_compile_definitions(RAV_HOST_TEST)
 # Story 10-9-0: the auto detection and its types' table (src/auto_types*.cpp), linked together.
-set(RAV_AUTO_SRCS ../src/auto_detect.cpp ../src/auto_types.cpp ../src/auto_types_legs.cpp ../src/auto_types_arms.cpp)
+set(RAV_AUTO_SRCS ../src/auto_detect.cpp ../src/auto_types.cpp ../src/auto_types_legs.cpp ../src/auto_types_arms.cpp
+                  ../src/auto_types_jolt.cpp ../src/auto_types_spin.cpp
+                  ../src/foot_taps.cpp  # story 10-9e
+                  ../src/auto_types_body.cpp ../src/body_contacts.cpp  # 10-9b: Body, body contacts
+                  ../src/hand_touch.cpp  # 10-9d
+                  ../src/auto_types_whoosh.cpp  # 10-9c
+                  ../src/heel_taps.cpp  # 10-9i
+                  ../src/auto_types_arm_jump.cpp  # 10-9k
+                  ../src/scuff_peak.cpp  # 10-9j
+                  ../src/auto_types_slap.cpp  # 10-9l
+                  ../src/auto_types_punch.cpp  # 10-9o
+                  ../src/auto_types_body_move.cpp)  # 10-12e
 
 enable_testing()
 
@@ -97,6 +108,25 @@ add_executable(skeleton_overlay_test skeleton_overlay_test.cpp)
 target_include_directories(skeleton_overlay_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 add_test(NAME skeleton_overlay COMMAND skeleton_overlay_test)
 
+# The Up axis per skeleton: rotation, Auto guess, setting (src/up_axis.h).
+add_executable(up_axis_test up_axis_test.cpp)
+target_include_directories(up_axis_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+add_test(NAME up_axis COMMAND up_axis_test)
+
+# ComputePose with a non-identity SceneBone::preTransform (src/animation.h). Needs glm: the plugin
+# build's copy (build/_deps/glm-src) or RAV_GLM_DIR; skipped (with a message) when not found.
+find_path(RAV_GLM_DIR glm/glm.hpp HINTS ${CMAKE_CURRENT_SOURCE_DIR}/../build/_deps/glm-src)
+if(RAV_GLM_DIR)
+    add_executable(compute_pose_test compute_pose_test.cpp)
+    # stubs: <windows.h> and <gl/GL.h> for the Windows-only scene.h on a host (as tools/fbx_dump).
+    target_include_directories(compute_pose_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src
+                               ${CMAKE_CURRENT_SOURCE_DIR}/../tools/fbx_dump/stubs)
+    target_include_directories(compute_pose_test SYSTEM PRIVATE ${RAV_GLM_DIR})
+    add_test(NAME compute_pose COMMAND compute_pose_test)
+else()
+    message(STATUS "glm not found: compute_pose_test skipped (set RAV_GLM_DIR)")
+endif()
+
 # Issue #1 -- "Locate textures...": file-name extraction + search/copy (src/texture_locate.h).
 add_executable(texture_locate_test texture_locate_test.cpp ../src/texture_locate.cpp)
 target_include_directories(texture_locate_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
@@ -108,23 +138,93 @@ target_include_directories(bone_events_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/
 add_test(NAME bone_events COMMAND bone_events_test)
 
 # Spike 10-8a -- foot events from body physics (src/motion_physics.h).
-add_executable(motion_physics_test motion_physics_test.cpp ../src/motion_physics.cpp ../src/bone_events.cpp)
+# Story 10-9g: and the auto types (the Jolt test of a fall: JoltEvents, auto_types_jolt.cpp).
+add_executable(motion_physics_test motion_physics_test.cpp ${RAV_AUTO_SRCS} ../src/motion_physics.cpp ../src/motion_whoosh.cpp ../src/bone_events.cpp
+               ../src/rule_record.cpp ../src/event_list.cpp ../src/tagging_signal.cpp)
 target_include_directories(motion_physics_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 add_test(NAME motion_physics COMMAND motion_physics_test)
 
+# Story 10-9c -- swings, kicks and punches (src/motion_whoosh.cpp) and their auto types.
+add_executable(motion_whoosh_test motion_whoosh_test.cpp ${RAV_AUTO_SRCS} ../src/motion_physics.cpp ../src/motion_whoosh.cpp
+               ../src/bone_events.cpp ../src/rule_record.cpp ../src/event_list.cpp ../src/tagging_signal.cpp)
+target_include_directories(motion_whoosh_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+add_test(NAME motion_whoosh COMMAND motion_whoosh_test)
+
+# Story 10-9j -- Start / Peak on the scuffs (src/scuff_peak.cpp) and their kinds.
+add_executable(scuff_peak_test scuff_peak_test.cpp ${RAV_AUTO_SRCS} ../src/motion_physics.cpp ../src/motion_whoosh.cpp
+               ../src/bone_events.cpp ../src/rule_record.cpp ../src/event_list.cpp ../src/tagging_signal.cpp)
+target_include_directories(scuff_peak_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+add_test(NAME scuff_peak COMMAND scuff_peak_test)
+
 # Story 10-8b -- auto detection: foot events from the physics as blocks of the item (src/auto_detect.h).
-add_executable(auto_detect_test auto_detect_test.cpp ${RAV_AUTO_SRCS} ../src/motion_physics.cpp ../src/bone_events.cpp
+add_executable(auto_detect_test auto_detect_test.cpp ${RAV_AUTO_SRCS} ../src/motion_physics.cpp ../src/motion_whoosh.cpp ../src/bone_events.cpp
                ../src/rule_record.cpp ../src/event_list.cpp ../src/tagging_signal.cpp)
 target_include_directories(auto_detect_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 add_test(NAME auto_detect COMMAND auto_detect_test)
 
 # Story 10-9-0 -- the auto event types' table (src/auto_types.h).
-add_executable(auto_types_test auto_types_test.cpp ${RAV_AUTO_SRCS} ../src/motion_physics.cpp ../src/bone_events.cpp ../src/rule_record.cpp ../src/event_list.cpp
+add_executable(auto_types_test auto_types_test.cpp ${RAV_AUTO_SRCS} ../src/motion_physics.cpp ../src/motion_whoosh.cpp ../src/bone_events.cpp ../src/rule_record.cpp ../src/event_list.cpp
                ../src/tagging_signal.cpp ../src/sound_assign.cpp ../src/sound_auto_assign.cpp ../src/sound_populate_plan.cpp
                ../src/sound_switch.cpp ../src/sound_draw.cpp ../src/sound_place_plan.cpp ../src/sound_entries.cpp
                ../src/sound_record.cpp ../src/sound_zones.cpp)
 target_include_directories(auto_types_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 add_test(NAME auto_types COMMAND auto_types_test)
+
+# Story 10-10e -- the Smart Detection type picker's data: common types, search, presets.
+add_executable(auto_type_picker_test auto_type_picker_test.cpp ../src/auto_type_picker.cpp ${RAV_AUTO_SRCS} ../src/motion_physics.cpp ../src/motion_whoosh.cpp ../src/bone_events.cpp ../src/rule_record.cpp ../src/event_list.cpp
+               ../src/tagging_signal.cpp ../src/sound_assign.cpp ../src/sound_auto_assign.cpp ../src/sound_populate_plan.cpp
+               ../src/sound_switch.cpp ../src/sound_draw.cpp ../src/sound_place_plan.cpp ../src/sound_entries.cpp
+               ../src/sound_record.cpp ../src/sound_zones.cpp)
+target_include_directories(auto_type_picker_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+add_test(NAME auto_type_picker COMMAND auto_type_picker_test)
+
+# Story 10-9f -- the Spin type (src/auto_types_spin.cpp).
+add_executable(auto_spin_test auto_spin_test.cpp ${RAV_AUTO_SRCS} ../src/motion_physics.cpp ../src/motion_whoosh.cpp ../src/bone_events.cpp
+               ../src/rule_record.cpp ../src/event_list.cpp ../src/tagging_signal.cpp)
+target_include_directories(auto_spin_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+add_test(NAME auto_spin COMMAND auto_spin_test)
+# Story 10-12e -- the body moves, Crouch, Stand Up, Bend, Rise (src/auto_types_body_move.cpp); 10-12e-2: Dash.
+add_executable(body_move_test body_move_test.cpp ${RAV_AUTO_SRCS} ../src/motion_physics.cpp ../src/motion_whoosh.cpp ../src/bone_events.cpp
+               ../src/rule_record.cpp ../src/event_list.cpp ../src/tagging_signal.cpp ../src/sound_assign.cpp
+               ../src/sound_auto_assign.cpp ../src/sound_populate_plan.cpp ../src/sound_switch.cpp ../src/sound_draw.cpp
+               ../src/sound_place_plan.cpp ../src/sound_entries.cpp ../src/sound_record.cpp ../src/sound_zones.cpp)
+target_include_directories(body_move_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+add_test(NAME body_move COMMAND body_move_test)
+# Story 10-12e-3 -- Start & Stop on every motion type, Drag / Spin Peak, the Marker at helper.
+add_executable(start_stop_test start_stop_test.cpp ${RAV_AUTO_SRCS} ../src/motion_physics.cpp ../src/motion_whoosh.cpp
+               ../src/bone_events.cpp ../src/rule_record.cpp ../src/event_list.cpp ../src/tagging_signal.cpp
+               ../src/sound_assign.cpp ../src/sound_auto_assign.cpp ../src/sound_populate_plan.cpp ../src/sound_switch.cpp
+               ../src/sound_draw.cpp ../src/sound_place_plan.cpp ../src/sound_entries.cpp ../src/sound_record.cpp
+               ../src/sound_zones.cpp)
+target_include_directories(start_stop_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+add_test(NAME start_stop COMMAND start_stop_test)
+# Story 10-9e -- foot taps and drags (src/foot_taps.h), and their Tap / Drag rows through Detect.
+add_executable(foot_taps_test foot_taps_test.cpp ${RAV_AUTO_SRCS} ../src/motion_physics.cpp ../src/motion_whoosh.cpp ../src/bone_events.cpp
+               ../src/rule_record.cpp ../src/event_list.cpp ../src/tagging_signal.cpp)
+target_include_directories(foot_taps_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+add_test(NAME foot_taps COMMAND foot_taps_test)
+# Story 10-9i -- heel taps (src/heel_taps.h), and their Heel Tap row through Detect.
+add_executable(heel_taps_test heel_taps_test.cpp ${RAV_AUTO_SRCS} ../src/motion_physics.cpp ../src/motion_whoosh.cpp ../src/bone_events.cpp
+               ../src/rule_record.cpp ../src/event_list.cpp ../src/tagging_signal.cpp)
+target_include_directories(heel_taps_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+add_test(NAME heel_taps COMMAND heel_taps_test)
+# Story 10-9k -- Arms > Jump / Land (src/auto_types_arm_jump.cpp) through Detect, and their Swing replacement.
+add_executable(arm_jump_test arm_jump_test.cpp ${RAV_AUTO_SRCS} ../src/motion_physics.cpp ../src/motion_whoosh.cpp ../src/bone_events.cpp
+               ../src/rule_record.cpp ../src/event_list.cpp ../src/tagging_signal.cpp)
+target_include_directories(arm_jump_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+add_test(NAME arm_jump COMMAND arm_jump_test)
+
+# Story 10-9l -- slaps (src/hand_slap.h, auto_types_slap.cpp): the finger curl and the Slap type.
+add_executable(hand_slap_test hand_slap_test.cpp ${RAV_AUTO_SRCS} ../src/motion_physics.cpp ../src/motion_whoosh.cpp ../src/bone_events.cpp
+               ../src/rule_record.cpp ../src/event_list.cpp ../src/tagging_signal.cpp)
+target_include_directories(hand_slap_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+add_test(NAME hand_slap COMMAND hand_slap_test)
+# Story 10-9o -- Arms > Punch, every fist blow (src/auto_types_punch.cpp, motion_whoosh.cpp) through
+# Detect: its Stop / Peak / Start markers, the arc blows, its Swing replacement, the counter-arm.
+add_executable(punch_test punch_test.cpp ${RAV_AUTO_SRCS} ../src/motion_physics.cpp ../src/motion_whoosh.cpp ../src/bone_events.cpp
+               ../src/rule_record.cpp ../src/event_list.cpp ../src/tagging_signal.cpp)
+target_include_directories(punch_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+add_test(NAME punch COMMAND punch_test)
 
 add_executable(bone_roles_test bone_roles_test.cpp ../src/bone_events.cpp)
 target_include_directories(bone_roles_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
@@ -148,13 +248,13 @@ add_test(NAME event_bias COMMAND event_bias_test)
 # Spike 10-8a: --physics scores the foot events of motion_physics.h against the labelled REFs.
 # Deferred 10-9a-2: the jump / land REFs are scored on the Detect path's merged signatures (auto sources).
 add_executable(detection_eval detection_eval.cpp ${RAV_AUTO_SRCS} ../src/bone_events.cpp ../src/footstep_measure.cpp
-               ../src/tagging_signal.cpp ../src/motion_physics.cpp ../src/rule_record.cpp ../src/event_list.cpp)
+               ../src/tagging_signal.cpp ../src/motion_physics.cpp ../src/motion_whoosh.cpp ../src/rule_record.cpp ../src/event_list.cpp)
 target_include_directories(detection_eval PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 
 # Story 10-8o -- the all-trigger bench (a tool, not a test): every auto type ticked, through Detect
 # (DetectAutoEvents), on every fixture, scored against the reference files (tests/ref_file.h):
 #   trigger_bench [--fixtures=<dir>] [--fbx-dump=<exe>] [--out=<dir>]   (tools/bench/run.sh runs it)
-add_executable(trigger_bench trigger_bench.cpp ${RAV_AUTO_SRCS} ../src/motion_physics.cpp ../src/bone_events.cpp
+add_executable(trigger_bench trigger_bench.cpp ${RAV_AUTO_SRCS} ../src/motion_physics.cpp ../src/motion_whoosh.cpp ../src/bone_events.cpp
                ../src/rule_record.cpp ../src/event_list.cpp ../src/tagging_signal.cpp)
 target_include_directories(trigger_bench PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 
@@ -195,7 +295,7 @@ add_test(NAME tagging_signal COMMAND tagging_signal_test)
 # Story 10-4 -- the item's event list, Apply's plan, the first pass (src/event_list.h).
 # fb-1 (10-8b): the keep step lives in auto_detect (KeepUnrunnableEvents), with the physics it needs.
 add_executable(event_list_test event_list_test.cpp ../src/event_list.cpp ../src/rule_record.cpp ../src/tagging_signal.cpp
-               ${RAV_AUTO_SRCS} ../src/motion_physics.cpp ../src/bone_events.cpp)
+               ${RAV_AUTO_SRCS} ../src/motion_physics.cpp ../src/motion_whoosh.cpp ../src/bone_events.cpp)
 target_include_directories(event_list_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 add_test(NAME event_list COMMAND event_list_test)
 
@@ -209,7 +309,7 @@ add_executable(sound_record_test sound_record_test.cpp ../src/sound_record.cpp .
 target_include_directories(sound_record_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 add_test(NAME sound_record COMMAND sound_record_test)
 # 13-35 -- Sync placed sounds: prints, behind, hand edits, the Library's view (src/sound_sync_plan.h).
-add_executable(sound_sync_plan_test sound_sync_plan_test.cpp ../src/sound_sync_plan.cpp ../src/sound_record.cpp ../src/sound_zones.cpp ../src/sound_entries.cpp ../src/rule_record.cpp)
+add_executable(sound_sync_plan_test sound_sync_plan_test.cpp ../src/sound_sync_plan.cpp ../src/sound_record.cpp ../src/sound_zones.cpp ../src/sound_entries.cpp ../src/rule_record.cpp ../src/sound_switch.cpp ../src/library_tree_edit.cpp)
 target_include_directories(sound_sync_plan_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 add_test(NAME sound_sync_plan COMMAND sound_sync_plan_test)
 
@@ -264,14 +364,14 @@ add_test(NAME attach_manager_plan COMMAND attach_manager_plan_test)
 # Story 13-8 -- src/sound_populate_plan.h
 add_executable(sound_populate_plan_test sound_populate_plan_test.cpp ../src/sound_populate_plan.cpp ../src/sound_switch.cpp
                ../src/sound_draw.cpp ../src/sound_place_plan.cpp ../src/sound_entries.cpp ../src/sound_record.cpp ../src/sound_zones.cpp ../src/rule_record.cpp
-               ../src/sound_assign.cpp ../src/sound_auto_assign.cpp ${RAV_AUTO_SRCS} ../src/motion_physics.cpp
+               ../src/sound_assign.cpp ../src/sound_auto_assign.cpp ${RAV_AUTO_SRCS} ../src/motion_physics.cpp ../src/motion_whoosh.cpp
                ../src/bone_events.cpp ../src/event_list.cpp ../src/tagging_signal.cpp)
 target_include_directories(sound_populate_plan_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 add_test(NAME sound_populate_plan COMMAND sound_populate_plan_test)
 # Story 13-8, Antho 2026-10-12 -- src/sound_auto_assign.h (each auto marker type's sound)
 add_executable(sound_auto_assign_test sound_auto_assign_test.cpp ../src/sound_auto_assign.cpp ../src/sound_assign.cpp ../src/sound_populate_plan.cpp
                ../src/sound_switch.cpp ../src/sound_draw.cpp ../src/sound_place_plan.cpp ../src/sound_entries.cpp
-               ../src/sound_record.cpp ../src/sound_zones.cpp ../src/rule_record.cpp ${RAV_AUTO_SRCS} ../src/motion_physics.cpp
+               ../src/sound_record.cpp ../src/sound_zones.cpp ../src/rule_record.cpp ${RAV_AUTO_SRCS} ../src/motion_physics.cpp ../src/motion_whoosh.cpp
                ../src/bone_events.cpp ../src/event_list.cpp ../src/tagging_signal.cpp)
 target_include_directories(sound_auto_assign_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 add_test(NAME sound_auto_assign COMMAND sound_auto_assign_test)
@@ -279,11 +379,11 @@ add_test(NAME sound_auto_assign COMMAND sound_auto_assign_test)
 add_executable(sound_assign_test sound_assign_test.cpp ../src/sound_assign.cpp ../src/sound_auto_assign.cpp
                ../src/sound_populate_plan.cpp ../src/sound_switch.cpp ../src/sound_draw.cpp ../src/sound_place_plan.cpp
                ../src/sound_entries.cpp ../src/sound_record.cpp ../src/sound_zones.cpp ../src/rule_record.cpp ${RAV_AUTO_SRCS}
-               ../src/motion_physics.cpp ../src/bone_events.cpp ../src/event_list.cpp ../src/tagging_signal.cpp)
+               ../src/motion_physics.cpp ../src/motion_whoosh.cpp ../src/bone_events.cpp ../src/event_list.cpp ../src/tagging_signal.cpp)
 target_include_directories(sound_assign_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 add_test(NAME sound_assign COMMAND sound_assign_test)
 # Story 13-9 -- src/sound_follow_plan.h
-add_executable(sound_follow_plan_test sound_follow_plan_test.cpp ../src/sound_follow_plan.cpp ../src/reaper_item_read.cpp ../src/sound_record.cpp ../src/sound_zones.cpp ../src/rule_record.cpp ../src/sound_draw.cpp ../src/sound_entries.cpp ../src/event_list.cpp ../src/tagging_signal.cpp ${RAV_AUTO_SRCS} ../src/motion_physics.cpp ../src/bone_events.cpp)
+add_executable(sound_follow_plan_test sound_follow_plan_test.cpp ../src/sound_follow_plan.cpp ../src/reaper_item_read.cpp ../src/sound_record.cpp ../src/sound_zones.cpp ../src/rule_record.cpp ../src/sound_draw.cpp ../src/sound_entries.cpp ../src/event_list.cpp ../src/tagging_signal.cpp ${RAV_AUTO_SRCS} ../src/motion_physics.cpp ../src/motion_whoosh.cpp ../src/bone_events.cpp)
 target_include_directories(sound_follow_plan_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 add_test(NAME sound_follow_plan COMMAND sound_follow_plan_test)
 # Story 13-11 -- src/ravlib.h
@@ -369,7 +469,7 @@ add_test(NAME ui_flow COMMAND ui_flow_test)
 add_executable(assign_view_model_test assign_view_model_test.cpp ../src/assign_view_model.cpp ../src/sound_assign.cpp
                ../src/sound_auto_assign.cpp ../src/sound_populate_plan.cpp ../src/sound_switch.cpp ../src/sound_draw.cpp
                ../src/sound_place_plan.cpp ../src/sound_entries.cpp ../src/sound_record.cpp ../src/sound_zones.cpp ../src/rule_record.cpp
-               ${RAV_AUTO_SRCS} ../src/motion_physics.cpp ../src/bone_events.cpp ../src/event_list.cpp
+               ${RAV_AUTO_SRCS} ../src/motion_physics.cpp ../src/motion_whoosh.cpp ../src/bone_events.cpp ../src/event_list.cpp
                ../src/tagging_signal.cpp)
 target_include_directories(assign_view_model_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 add_test(NAME assign_view_model COMMAND assign_view_model_test)

@@ -61,9 +61,43 @@
 #   hand hold        the hand still (|velocity - world| < 0.3 L/s) for 150 ms or more while the
 #                    hips move 0.12 L or more relative to it: grab <side> hand at its start,
 #                    release <side> hand at its end (none at the clip's edges).
+#   body moves       story 10-12e, side B, part any, each at the move's start: the hips' height
+#                    above the lowest foot part at that sample (never one floor: a climb's feet
+#                    climb too), smoothed over 100 ms, swinging 0.2 L or more between two turning
+#                    points (a zigzag with 0.2 L of hysteresis) within 1.5 s (its start: the last
+#                    sample within 5 % of the swing of the first turning point), inside one foot
+#                    contact stretch (a flight between breaks it), each foot's lowest part ending
+#                    within 0.1 L of its height at the swing's start (a climb puts one foot on the
+#                    next hold): crouch down, stand_up up. The trunk's forward lean (hips to
+#                    neck, along the facing perpendicular to the up legs' line, 0 when upright or
+#                    behind) swinging 20 deg or more the same way at 40 deg/s or more on average
+#                    (walking's lean drifts 20-24 deg at about 30): bend forward, rise back,
+#                    whatever the hips do (a stand-up that straightens the trunk drafts stand_up
+#                    and rise: Antho 2026-11-18).
+#   dash             story 10-12e-2, side B, part any, at the burst's start: the hips' horizontal
+#                    speed against the ground (the world for a root-motion clip, else the feet's
+#                    velocity mode), smoothed over 250 ms (a box), 50 ms at each end not read; a
+#                    burst where the speed gains 1.0 L/s or more within the next 0.6 s: from the
+#                    lowest such sample to the highest speed within 0.6 s after them, its start
+#                    the last sample within 5 % of the gain of that low, a foot in contact within
+#                    50 ms of its steepest sample (a flight's swing is no dash). dash_stop (only
+#                    when --kinds asks for it: the bench scores the default Start marker): when
+#                    the speed starts falling (5 % of the gain under the high) within 1 s of the
+#                    high and falls 1.0 L/s or more within 2 s, the first sample within 5 % of the
+#                    drop of that low (the halt), else the first within 5 % of the high (the
+#                    plateau).
 # No arrival (step, land, grab, pivot) within 30 ms of the clip's start, no departure (lift,
 # jump, release) within 30 ms of its end. No slide and no hand pivot draft: Antho adds them on
 # the page.
+#
+#   --kinds=<k1,k2...>  drafts only those kinds (story 10-12e: --kinds=crouch,stand_up,bend,rise;
+#                       10-12e-2: --kinds=dash, or dash,dash_stop to see the stops)
+#                       into the clips that have a reference file already (none is created: a new
+#                       file would change which clips the bench sums). The file's other lines and
+#                       its comments stay as they are; the old draft lines (source motion) of those
+#                       kinds are dropped and the new drafts appended after a comment line (an
+#                       earlier such line of those kinds dropped: a rerun changes nothing). An
+#                       empty list is an error.
 
 import math
 import os
@@ -121,6 +155,8 @@ BONES = {
     "hand_L": ["lefthand", "hand_l"], "hand_R": ["righthand", "hand_r"],
     "upleg_L": ["leftupleg", "thigh_l"], "upleg_R": ["rightupleg", "thigh_r"],
     "knee_L": ["leftleg", "calf_l"], "knee_R": ["rightleg", "calf_r"],
+    # Story 10-12e: the top of the trunk (the neck, else the highest spine bone).
+    "neck": ["neck", "neck_01", "spine2", "spine_03", "spine1", "spine"],
 }
 
 
@@ -351,6 +387,9 @@ def draft(clip):
             if b < n:
                 add("release", s, "hand", b - 1)
 
+    lines += body_moves(P, B, contact, L, rate, n)
+    lines += dash_moves(P, V, w, contact, L, rate, n)
+
     lines.sort(key=lambda l: (l["t"], l["kind"], l["side"], l["part"]))
     if DEBUG:
         step = max(1, int(round(rate / 30)))
@@ -368,6 +407,147 @@ def draft(clip):
     return lines, info
 
 
+def zigzag(x, h):
+    """The turning points of `x` with `h` of hysteresis, alternating highs and lows, the first
+    sample and the last one included as ends: [(arrive, leave, value)], `arrive` the first sample
+    within 5 % of h of the extreme (where a move ends), `leave` the last one (where the next move
+    starts: a plateau is no move)."""
+    n = len(x)
+    if n == 0:
+        return []
+    tol = 0.05 * h
+    pts = []
+    ext_v, d = x[0], 0
+    arrive = leave = 0
+    for i in range(1, n):
+        v = x[i]
+        if d == 0:
+            if abs(v - x[0]) <= tol:
+                leave = i
+                continue
+            if abs(v - x[0]) >= h:
+                pts.append((0, leave, x[0]))
+                d = 1 if v > x[0] else -1
+                ext_v, arrive, leave = v, i, i
+            continue
+        if (d > 0 and v > ext_v) or (d < 0 and v < ext_v):
+            if abs(v - ext_v) > tol:
+                arrive = i
+            ext_v, leave = v, i
+        elif abs(v - ext_v) <= tol:
+            leave = i
+        elif (d > 0 and ext_v - v >= h) or (d < 0 and v - ext_v >= h):
+            pts.append((arrive, leave, ext_v))
+            d = -d
+            ext_v, arrive, leave = v, i, i
+    if d == 0:
+        return [(0, n - 1, x[0])]
+    pts.append((arrive, leave, ext_v))
+    return pts
+
+
+def move_start(seg, i0, i1):
+    """A swing's start: the last sample from i0 still within 5 % of the swing's amount of where it
+    starts (a slow drift before a big move is no part of it)."""
+    v0, amount = seg[i0], abs(seg[i1] - seg[i0])
+    i = i0
+    while i + 1 < i1 and abs(seg[i + 1] - v0) <= 0.05 * amount:
+        i += 1
+    return i
+
+
+def body_moves(P, B, contact, L, rate, n):
+    """Story 10-12e: crouch / stand_up / bend / rise lines (see the rules at the top)."""
+    out = []
+    feet = {s: [k for k in ("heel_" + s, "ball_" + s, "tip_" + s) if k in P] for s in "LR"}
+    if "hips" not in P or not (feet["L"] or feet["R"]):
+        return out
+    low_s = {s: np.min(np.stack([P[k][:, 1] for k in feet[s]], axis=1), axis=1) for s in "LR" if feet[s]}
+    low = np.min(np.stack(list(low_s.values()), axis=1), axis=1)
+    above = (P["hips"][:, 1] - low) / L
+    w = max(1, int(round(0.1 * rate)))
+    for a, b in intervals(contact):
+        seg = smooth(above[a:b], w)
+        pts = zigzag(seg, 0.2)
+        for (_, i0, v0), (i1, _, v1) in zip(pts, pts[1:]):
+            if abs(v1 - v0) < 0.2:
+                continue
+            i0 = move_start(seg, i0, i1)
+            if (i1 - i0) / rate > 1.5:
+                continue
+            if any(abs(low_s[s][a + i1] - low_s[s][a + i0]) > 0.1 * L for s in low_s):
+                continue
+            out.append({"kind": "crouch" if v1 < v0 else "stand_up", "side": "B", "part": "any", "t": round((a + i0) / rate, 4)})
+    if "neck" in P and "upleg_L" in P and "upleg_R" in P:
+        d = P["neck"] - P["hips"]
+        line = P["upleg_R"] - P["upleg_L"]
+        fx, fz = line[:, 2], -line[:, 0]
+        fl = np.hypot(fx, fz)
+        fl[fl < 1e-9] = 1e-9
+        lean = np.degrees(np.arctan2((d[:, 0] * fx + d[:, 2] * fz) / fl, d[:, 1]))
+        lean = np.maximum(lean, 0.0)
+        for a, b in intervals(contact):
+            seg = smooth(lean[a:b], w)
+            pts = zigzag(seg, 20.0)
+            for (_, i0, v0), (i1, _, v1) in zip(pts, pts[1:]):
+                i0 = move_start(seg, i0, i1)
+                dur = (i1 - i0) / rate
+                if abs(v1 - v0) < 20.0 or dur > 1.5 or dur <= 0 or abs(v1 - v0) / dur < 40.0:
+                    continue
+                s0 = a + i0
+                out.append({"kind": "bend" if v1 > v0 else "rise", "side": "B", "part": "any", "t": round(s0 / rate, 4)})
+    return out
+
+
+def dash_moves(P, V, w, contact, L, rate, n):
+    """Story 10-12e-2: dash lines (and dash_stop ones, which main keeps only when --kinds asks for
+    them; see the rules at the top)."""
+    out = []
+    if "hips" not in V:
+        return out
+    hv = V["hips"][:, [0, 2]] - w[[0, 2]]
+    spd = smooth(np.hypot(hv[:, 0], hv[:, 1]) / L, max(1, int(round(0.25 * rate))))
+    lo, hi = int(round(0.05 * rate)), n - int(round(0.05 * rate))
+    if hi - lo < 3:
+        return out
+    seg = spd[lo:hi]
+    m = len(seg)
+    win, sec, near_s = int(round(0.6 * rate)), int(round(rate)), int(round(0.05 * rate))
+    gain = np.array([float(np.max(seg[i + 1:i + win + 1])) - seg[i] if i + 1 < m else 0.0 for i in range(m)])
+    last = -1
+    for a, b in intervals(gain >= 1.0):
+        if a <= last:
+            continue
+        low = a + int(np.argmin(seg[a:b]))
+        top_end = min(m, b + win + 1)
+        high = low + int(np.argmax(seg[low:top_end]))
+        amount = seg[high] - seg[low]
+        start = low
+        while start + 1 < high and seg[start + 1] - seg[low] <= 0.05 * amount:
+            start += 1
+        arrive = low
+        while arrive < high and seg[high] - seg[arrive] > 0.05 * amount:
+            arrive += 1
+        steep = lo + start + int(np.argmax(np.diff(seg[start:high + 1])))
+        last = high
+        if not contact[max(0, steep - near_s):steep + near_s + 1].any():
+            continue
+        out.append({"kind": "dash", "side": "B", "part": "any", "t": round((lo + start) / rate, 4)})
+        stop = arrive
+        fall = high
+        while fall + 1 < m and fall - high <= sec and seg[high] - seg[fall + 1] <= 0.05 * amount:
+            fall += 1
+        if fall - high <= sec and fall + 1 < m:
+            bottom = fall + int(np.argmin(seg[fall:min(m, fall + 2 * sec)]))
+            if seg[high] - seg[bottom] >= 1.0:
+                drop = seg[high] - seg[bottom]
+                stop = fall
+                while stop < bottom and seg[stop] - seg[bottom] > 0.05 * drop:
+                    stop += 1
+        out.append({"kind": "dash_stop", "side": "B", "part": "any", "t": round((lo + stop) / rate, 4)})
+    return out
+
+
 # ---- Reference files ----------------------------------------------------------------------------
 
 def read_ref(path):
@@ -381,6 +561,43 @@ def read_ref(path):
                 continue
             out.append({"kind": p[0], "side": p[1], "part": p[2], "t": float(p[3]), "status": p[4], "source": p[5]})
     return out
+
+
+KINDS_NOTE_HEAD, KINDS_NOTE_TAIL = "# 10-12e: ", " drafted from the motion (ref_draft.py --kinds)"
+
+
+def kinds_note(kinds):
+    return KINDS_NOTE_HEAD + ", ".join(sorted(kinds)) + KINDS_NOTE_TAIL
+
+
+def write_ref_kinds(path, merged, kinds, note=None):
+    """Story 10-12e: --kinds' writer: the file's text kept line for line, except the draft lines
+    (source motion) of `kinds` and the earlier notes of a --kinds draft of those kinds only, then
+    `note` (kinds_note by default) and the merged lines of `kinds` not kept from it. Running it
+    again on its own result changes nothing."""
+    note = note or kinds_note(kinds)
+    with open(path, encoding="utf-8") as f:
+        raw = f.read().splitlines()
+    out, kept_lines = [], []
+    for line in raw:
+        if line.startswith(KINDS_NOTE_HEAD) and line.endswith(KINDS_NOTE_TAIL):
+            noted = line[len(KINDS_NOTE_HEAD):-len(KINDS_NOTE_TAIL)].split(", ")
+            if set(noted) <= set(kinds):
+                continue
+        p = line.split()
+        if len(p) == 6 and not p[0].startswith("#") and p[0] in kinds and p[4] == "draft" and p[5] == "motion":
+            continue
+        if len(p) == 6 and not p[0].startswith("#") and p[0] in kinds:
+            kept_lines.append((p[0], p[1], float(p[3])))
+        out.append(line)
+    new = [l for l in sorted(merged, key=lambda l: (l["t"], l["kind"]))
+           if l["kind"] in kinds and (l["kind"], l["side"], l["t"]) not in kept_lines]
+    if new:
+        out.append(note)
+        for l in new:
+            out.append("%s\t%s\t%s\t%.4f\t%s\t%s" % (l["kind"], l["side"], l["part"], l["t"], l["status"], l["source"]))
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(out) + "\n")
 
 
 def write_ref(path, lines):
@@ -427,11 +644,15 @@ def near(a, lines, window=0.150):
     return any(same_id(identity(k), ia) and abs(k["t"] - a["t"]) <= window for k in lines)
 
 
-def merge(old, drafts, old_refs):
+def merge(old, drafts, old_refs, kinds=None):
     """The kept lines of `old`, then each old REF line unless a kept line of its identity lies
     within 150 ms (already there, or moved by Antho), then each draft unless one of those lies
-    within 150 ms of it. Running it again on its own result gives the same lines."""
-    keep = [l for l in old if kept(l)]
+    within 150 ms of it. Running it again on its own result gives the same lines. `kinds`
+    (story 10-12e): only those kinds are drafted; every line of another kind is kept as it is."""
+    if kinds:
+        drafts = [d for d in drafts if d["kind"] in kinds]
+        old_refs = [r for r in old_refs if r["kind"] in kinds]
+    keep = [l for l in old if kept(l) or (kinds and l["kind"] not in kinds)]
     out = list(keep)
     for r in old_refs:
         if not near(r, keep):
@@ -472,7 +693,7 @@ def list_clips(fixtures):
 
 
 def main(argv):
-    fixtures, bench, only, dry = "fixtures", "", [], False
+    fixtures, bench, only, dry, kinds = "fixtures", "", [], False, None
     for a in argv:
         if a.startswith("--fixtures="):
             fixtures = a[11:]
@@ -482,6 +703,10 @@ def main(argv):
             only.append(a[7:])
         elif a == "--dry":
             dry = True
+        elif a.startswith("--kinds="):
+            kinds = set(k for k in a[8:].split(",") if k)
+            if not kinds:
+                sys.exit("ref_draft.py: --kinds= needs at least one kind (e.g. --kinds=crouch,stand_up,bend,rise)")
         elif a == "--debug":
             global DEBUG
             DEBUG = dry = True
@@ -499,19 +724,26 @@ def main(argv):
             print("%s: read failed: %s" % (cid, e))
             continue
         drafts, info = draft(clip)
+        if drafts is not None and not (kinds and "dash_stop" in kinds):
+            drafts = [d for d in drafts if d["kind"] != "dash_stop"]  # story 10-12e-2: asked only
         if drafts is None:
             print("%s: no draft (%s)" % (cid, info))
             continue
         refs, skipped = old_refs_of(bench, csv) if is_reaper else ([], [])
         path = os.path.join(fixtures, cid + ".ref.tsv")
-        merged = merge(read_ref(path), drafts, refs)
+        if kinds and not os.path.exists(path):
+            print("%s: no reference file (--kinds creates none)" % cid)
+            continue
+        merged = merge(read_ref(path), drafts, refs, kinds)
         counts = {}
         for l in merged:
             if l["status"] != "deleted":
                 counts[l["kind"]] = counts.get(l["kind"], 0) + 1
         print("%s: %d lines (%s)  [%s]%s" % (cid, len(merged), ", ".join("%s %d" % kv for kv in sorted(counts.items())), info,
                                              ("  skipped REF: " + "; ".join(skipped)) if skipped else ""))
-        if not dry:
+        if not dry and kinds:
+            write_ref_kinds(path, merged, kinds)
+        elif not dry:
             write_ref(path, merged)
 
 

@@ -4,7 +4,8 @@
 // (AutoType) and block kind (AutoKind) of auto_detect.h has one descriptor row here, in enum
 // order; the code that used to switch on them reads the rows. A type's own logic (the physics
 // events it takes, its lanes, its required parts) is reached through the function pointers of its
-// rows, in one file per category (auto_types_legs.cpp, auto_types_arms.cpp). How to add a type:
+// rows, in one file per category (auto_types_legs.cpp, auto_types_arms.cpp) or per type
+// (auto_types_jolt.cpp, story 10-9g). How to add a type:
 // see the note at the top of auto_types.cpp.
 //
 // The modes of the existing types (steps separate, slide / pivot parts, hand pivot any) stay as
@@ -66,6 +67,50 @@ struct AutoTypeInfo {
     // foot that names it): Detect's sensitivity search skips a block when a block of the type on
     // either side has the event.
     bool            shared_sides = false;
+    // Story 10-9c: Peak / Start (AutoSettings::at_start): each kind has a twin of the other flavour
+    // (same type, marker, colour, role key and sound key), Start making the kinds whose row says
+    // `at_start` (kick, swing, punch: the twins; story 10-9j: slide, pivot, hand pivot, whose own
+    // kinds are the Start ones, their Peak twins appended). The type's first kind's flavour is its
+    // default (AutoStartDefault). The Peak / Start widget, the settings and the block kept across a
+    // switch follow the row.
+    bool            start_option = false;
+    // Story 10-9e: the type whose events this type's events replace within kAutoReplaceS when both
+    // are ticked (AutoEvents; story 10-9a: Land the steps, Jump the lift-offs), as an AutoType
+    // value; -1 = none. `replaces_in_span`: another type replaced anywhere over the event's span
+    // (its physics start to end, +-kAutoReplaceS: a Tap the lift-off that ends its touch); -1 =
+    // none. `replaces_own_side`: only those of the same foot (Tap), else either foot.
+    int             replaces = -1;
+    int             replaces_in_span = -1;
+    bool            replaces_own_side = false;
+    // Story 10-10a: the `sens` fields the confidence probes make stricter (bit i = sens[i];
+    // 0 = all of them, the default): a field that is a tolerance rather than a margin is left out
+    // (Clap / Hand on body's reach: two hands that meet cannot come much closer, so a real clap
+    // would read as doubtful). See auto_detect.h RateAutoEvents.
+    unsigned        conf_probe = 0;
+    // Story 10-9h: the share of each probe step the probed fields take (1 = the full
+    // kAutoConfidenceStepSens points). Under 1 for a type whose threshold sits close under its
+    // real events by nature, its shape (not its speed) setting it apart: Punch, 0.5 (its two
+    // probed fields, story 10-9o: the straight punch's extending speed punch_speed, where a jab's
+    // 2.34-2.44 leg/s sits over a 2.0 that cannot come lower, Hip Hop reading as a punch from
+    // 1.7; and the arc blow's hand speed punch_arc_speed, 5.0, under the elbow blow's 5.1 and Jump
+    // Attack's right hand's 5.4; at a full step those would read as doubtful).
+    double          conf_scale = 1.0;
+    // Story 10-9o: `replaces` read over the event's span [start, end] too, not only at its time
+    // (Punch: its marker at the arm's stop, the landing arm it replaces at the blow's peak).
+    bool            replaces_span = false;
+    // Story 10-12e: Start & Stop beside Peak / Start (a `start_option` type only;
+    // AutoSettings::with_stop): its kinds that say `at_stop` (one per Peak / Start pair, its own
+    // marker "<Type> Stop", colour and sound key) mark where the motion ends, made with the Start
+    // kinds when with_stop. The widget shows Peak / Start / Start & Stop for such a type (any
+    // category); its Start stays the type's first kind's flavour. Story 10-12e-3: on every motion
+    // that is no impact (scuffs, kick, swing, drag, spin, the body moves), Peak-default types too.
+    bool            stop_option = false;
+    // Story 10-12e-3: a `stop_option` type at Start & Stop by default (Spin: its Spin and Spin Stop
+    // markers, as before the option); AutoStopDefault.
+    bool            stop_default = false;
+    // Story 10-12e-3: "Marker at" offers Stop (Punch: the blow's stop, its first kind; Peak its
+    // punch_peak kind), before Peak / Start (AutoMarkAtOptions).
+    bool            stop_mark = false;
 };
 
 // An event source: the physics events of one analysis a kind reads (FootEvents, HandEvents...).
@@ -119,7 +164,38 @@ struct AutoKindInfo {
     AutoPartMissingFn part_missing;
     AutoLanesFn       lanes;
     AutoRolesFn       roles;
+    // Story 10-9g: the strength's unit when it is neither leg/s nor degrees ("g": a jolt); its
+    // speed is then 0 (no m/s). Null for the others.
+    const char*       strength_unit = nullptr;
+    // Story 10-9c: a `start_option` type's kind that marks the motion's start (its sound key is
+    // its twin's: the peak kind's for kick, swing, punch; story 10-9j: the scuffs' start kinds are
+    // their own, their peak twins share it). Twins pair by position among the type's kinds of each
+    // flavour (enum order).
+    bool              at_start = false;
+    // Story 10-12e: a `stop_option` type's kind that marks the motion's end (Start & Stop): its own
+    // sound key, outside the Peak / Start pairs (never `at_start`). Story 10-12e-3: one per Start
+    // kind, paired by position (the n-th stop kind with the n-th Start kind); two stop kinds of one
+    // marker share a sound key as their Start kinds do (Hand Pivot Stop, Slide Heel Stop).
+    bool              at_stop = false;
 };
+
+// Story 10-10b: a type's strength levels for layering (Soft / Medium / Hard), in the strength unit
+// of its kinds (leg/s, degrees, g: AutoKindInfo::degrees / strength_unit): Medium from `medium`,
+// Hard from `hard` (medium < hard). One row per AutoType, in enum order (kStrengthRows, next to
+// the type table); the cuts were measured on the fixtures (tools/bench, its STRENGTH block).
+struct AutoStrengthCuts {
+    AutoType type;
+    double   medium;
+    double   hard;
+};
+// The levels, 1-based (0 = none: no strength).
+constexpr int kStrengthSoft = 1, kStrengthMedium = 2, kStrengthHard = 3;
+const AutoStrengthCuts& AutoStrengthRow(AutoType t);
+// The level of a strength of type t: Soft below `medium`, Medium below `hard`, Hard from it; 0 for
+// a strength that is not finite or not above 0 (a user event on an auto row has none).
+int AutoStrengthLevel(AutoType t, double strength);
+// "Soft", "Medium", "Hard"; "" for 0 or out of range.
+const char* StrengthLevelName(int level);
 
 // The rows, by enum (a value out of range reads the first row).
 const AutoCategoryInfo& AutoCategoryRow(AutoCategory c);
@@ -127,6 +203,10 @@ const AutoTypeInfo&     AutoTypeRow(AutoType t);
 const AutoKindInfo&     AutoKindRow(AutoKind k);
 // Story 10-9a-2: how many signatures a kind holds (its leading non-null slots).
 int AutoSignatureCount(const AutoKindInfo& row);
+// Story 10-12e-3: a `stop_option` type's stop kind of a Start kind (the n-th stop kind of the n-th
+// Start kind), and back; the kind itself when it has none (not a Start / stop kind).
+AutoKind AutoStopKindOf(AutoKind start);
+AutoKind AutoStartKindOfStop(AutoKind stop);
 
 // The types of a category, in enum order (the section's rows and the sound parts' types).
 std::vector<AutoType> AutoTypesOf(AutoCategory c);
@@ -142,5 +222,9 @@ void AutoPartLane(const AutoLaneArgs& args, std::vector<AutoLane>& out, const Pa
                   bool horizontal, double thr);
 // The window of a per-sample curve (absolute values when `absval`).
 std::vector<double> AutoLaneWindow(const std::vector<double>& v, size_t first, size_t n, bool absval);
+// Story 10-12e-3: a source's events re-timed at their end (Start & Stop's stop kinds): time_s =
+// end_s, at most the clip's last sample; on a loop, an end past the seam wraps the whole event one
+// cycle back (start <= time <= end on one cycle), as the start events are kept in the clip. By time.
+std::vector<PhysicsEvent> AutoEventsAtEnd(std::vector<PhysicsEvent> ev, const PhysicsAnalysis& a);
 
 }  // namespace rav

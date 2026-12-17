@@ -5,7 +5,8 @@
 // keeps the follow report, and draws the menu's Sounds section.
 //
 // F4: the follow writes create no undo point (the user's gesture is the undo point; the next
-// tick converges again). Repopulate (reset) is a gesture: one SoundUndoScope.
+// tick converges again). Repopulate is a gesture: one SoundUndoScope (story 10-10f: its button is
+// in the Tagging footer's Populate row).
 
 #include "sound_follow.h"
 #include "busy_progress_ui.h"  // 13-59: the busy card of a long gesture
@@ -392,6 +393,8 @@ ReaProject* CurrentProject()
     return EnumProjects(-1, nullptr, 0);
 }
 
+}  // namespace
+
 // The selected animation items that have a sound record (F10).
 std::vector<MediaItem*> RepopulateItems(ReaProject* proj, int* placed_out)
 {
@@ -445,6 +448,7 @@ void Repopulate(ReaProject* proj)
     UpdateArrange();
 }
 
+namespace {
 
 const char* KindText(ReportKind k)
 {
@@ -459,50 +463,17 @@ const char* KindText(ReportKind k)
     return "";
 }
 
-bool g_confirm_reset = false;
 
-// 13-13: the Tracks menu only picks; the store gesture runs after the menu (picked_gestures.h).
+// 13-13: the Separator menu only picks; the store gesture runs after the menu (picked_gestures.h).
 PickedGestures g_track_picks;
 
 // The joined name a separator gives (the menus' hint).
 std::string JoinedExample(const std::string& sep)
 {
-    return "Run" + sep + "Shoes" + sep + "Concrete";
+    return "Walk" + sep + "Heel";
 }
 
-// The Tracks row: where placed sounds land (the project's TrackLayout), one undo point a change.
-void DrawTracksRow(ReaProject* proj)
-{
-    static const char* const kShort[3] = {"Off", "Per path", "Folders"};
-    static const char* const kRows[3] = {"Source or Lands-in track", "One track per Switch path", "Folders by Switch"};
-    static const TrackLayout kLayouts[3] = {TrackLayout::Off, TrackLayout::Flat, TrackLayout::Tree};
-    const SoundStore&        store = GetSoundStore(proj);
-    const TrackLayout        cur = TrackLayoutOf(store);
-    const int                sel = cur == TrackLayout::Flat ? 1 : cur == TrackLayout::Tree ? 2 : 0;
-    const std::string        flat_hint = JoinedExample(TrackSeparatorOf(store));
-    const char* const        hints[3] = {nullptr, flat_hint.c_str(), "Run / Shoes / Concrete"};
-    ui::LabelRow("Tracks", ui::Dp(90.0f));
-    const std::string label = std::string(kShort[sel]) + " \xE2\x96\xBE##sndtracks";
-    if (ui::SolidButton(label.c_str())) ImGui::OpenPopup("##sndtracks");
-    // 13-37: what the setting changes, then when it applies.
-    ui::ItemTipText("Which track each placed sound lands on: its source's (or its Lands-in) track,\n"
-                    "one track per Switch path, or folders by Switch.\n"
-                    "Applies to new placements. Repopulate (reset) moves the existing ones.");
-    if (ui::BeginMenuPopup("##sndtracks")) {
-        ui::MenuCaption("PLACED SOUNDS LAND ON");
-        for (int i = 0; i < 3; ++i)
-            if (ImGui::MenuItem(kRows[i], hints[i], i == sel) && i != sel) {
-                const TrackLayout to = kLayouts[i];
-                const std::string undo = std::string("RAV: Sound tracks: ") + kShort[i];
-                g_track_picks.Pick([proj, to, undo]() {
-                    ModifySoundStore(proj, undo.c_str(), [to](SoundStore& st) { return SetTrackLayout(st, to); });
-                });
-            }
-        ui::EndMenuPopup();
-    }
-}
-
-// 13-17 (N4): the separator row: joins the Switch values of One track per Switch path, one undo
+// 13-17 (N4): the separator row: joins the levels after a Track template's "folders end" (13-39), one undo
 // point a change; the RAV tracks the user did not rename take the new name in it (the store hook).
 void DrawSeparatorRow(ReaProject* proj)
 {
@@ -515,10 +486,10 @@ void DrawSeparatorRow(ReaProject* proj)
     ui::LabelRow("Separator", ui::Dp(90.0f));
     const std::string label = std::string(kWords[sel]) + " \xE2\x96\xBE##sndsep";
     if (ui::SolidButton(label.c_str())) ImGui::OpenPopup("##sndsep");
-    ui::ItemTipText("Joins the Switch values of \"One track per Switch path\".\n"
+    ui::ItemTipText("Joins the levels after \"folders end\" in a library's Track template.\n"
                     "RAV renames its tracks at once, except those you renamed.");
     if (ui::BeginMenuPopup("##sndsep")) {
-        ui::MenuCaption("JOIN SWITCH VALUES WITH");
+        ui::MenuCaption("JOIN TRACK NAME LEVELS WITH");
         for (int i = 0; i < 4 && i < static_cast<int>(seps.size()); ++i) {
             const std::string hint = JoinedExample(seps[static_cast<size_t>(i)]);
             if (ImGui::MenuItem(kWords[i], hint.c_str(), i == sel) && i != sel) {
@@ -1066,7 +1037,6 @@ void DrawLibraryTracksSection()
     static ui::Section sec;
     if (ui::BeginSection(sec, "Tracks")) {
         ReaProject* proj = CurrentProject();
-        DrawTracksRow(proj);      // 13-13 (moved from Tagging > Sounds, 13-17 N6)
         DrawSeparatorRow(proj);   // 13-17 N4
         g_track_picks.Run();      // after the menus: the gesture replaces the store
     }
@@ -1091,29 +1061,7 @@ void DrawSoundsMenuSection()
         DrawHandEditRow(proj);  // 13-35
         g_track_picks.Run();    // after its menu: the gesture replaces the store
 
-        int                           placed = 0;
-        const std::vector<MediaItem*> items = RepopulateItems(proj, &placed);
-        if (items.empty()) g_confirm_reset = false;
-        if (g_confirm_reset) {
-            ui::ConfirmBand band;
-            ui::BeginConfirmBand(band);
-            ImGui::Text("Remove %d placed sound%s and populate again?", placed, placed == 1 ? "" : "s");
-            if (ui::ConfirmButton("Repopulate##sndreset")) {
-                g_confirm_reset = false;
-                Repopulate(proj);
-            }
-            ImGui::SameLine();
-            if (ui::SolidButton("Cancel##sndresetcancel")) g_confirm_reset = false;
-            ui::EndConfirmBand(band);
-        } else {
-            ImGui::BeginDisabled(items.empty());
-            if (ui::SolidButton("Repopulate (reset)##sndreset", ImVec2(-1.0f, 0.0f))) g_confirm_reset = true;
-            ImGui::EndDisabled();
-            ui::ItemTipText(items.empty() ? "Select animation items that have sounds"
-                                          : "Removes the populated sounds of the selected animation items,\n"
-                                            "forgets the ones deleted by hand and draws again.\n"
-                                            "Attached and spread sounds stay.");
-        }
+        // Story 10-10f: Repopulate moved to the Tagging footer's Populate row.
 
         const std::vector<ReportLine> rep = FollowReport(proj);
         if (rep.empty()) {

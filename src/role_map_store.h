@@ -19,6 +19,9 @@
 // (RoleKeyFromName of the name it was created with, fixed for life) and its display name
 // (`name`, free text, last; a rename changes only it). A key is mapped like a built-in role.
 // Deleting a role removes its `role` line only: its map lines stay.
+// A `skeleton` line holds per-skeleton settings: `skeleton skeleton=<16 hex> up=y` is the Up
+// axis of that rig (up_axis.h: auto, y or z; no line or no `up` field = auto). Its unknown
+// fields are kept; setting Auto removes the field (and the line when nothing else is left).
 // A file that is not a roles file is moved aside to roles.txt.bad (.bad2, .bad3... when
 // taken) before the first write; when that fails, or when the file exists but cannot be
 // read, the write is refused with a reason and the file is left as it is.
@@ -35,6 +38,7 @@
 
 #include "bone_roles.h"
 #include "rule_record.h"
+#include "up_axis.h"
 
 namespace rav {
 
@@ -46,6 +50,7 @@ std::string RoleMapPath(const std::string& root);
 struct RoleMapLine {
     bool                                             is_map = false;
     bool                                             is_role = false;  // 10-3e: a `role` line (fields)
+    bool                                             is_skeleton = false;  // a `skeleton` line (fields)
     std::string                                      raw;     // an unknown line, as written
     std::vector<std::pair<std::string, std::string>> fields;  // a map line, in order
     std::string Get(const char* key) const;
@@ -113,6 +118,18 @@ enum class RoleChangeKind { Bone, None, Auto };
 bool ApplyRoleChange(const std::string& root, const std::vector<std::string>& bone_names, Role role,
                      RoleChangeKind kind, const std::string& bone, StoredRoleEntry* prev_out, bool* changed,
                      std::string* err);
+
+// ---- The Up axis per skeleton (up_axis.h) --------------------------------------------------
+//
+// The setting of a skeleton (its last `skeleton` line with an `up` field; an unknown value reads
+// as Auto), and its change in place (the line's other fields kept).
+UpAxisChoice UpAxisInFile(const RoleMapFile& file, const std::string& skeleton);
+void SetUpAxisInFile(RoleMapFile& file, const std::string& skeleton, UpAxisChoice choice);
+// The same, on <root>/ReaAnimViewer/roles.txt (an unreadable file reads as Auto; a write is
+// refused like SetRoleBone's).
+UpAxisChoice GetUpAxis(const std::string& root, const std::vector<std::string>& bone_names);
+bool SetUpAxis(const std::string& root, const std::vector<std::string>& bone_names, UpAxisChoice choice,
+               std::string* err);
 
 // ---- Story 10-3e: custom roles -------------------------------------------------------------
 //

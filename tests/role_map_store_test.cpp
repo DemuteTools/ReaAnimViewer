@@ -851,6 +851,66 @@ int main()
         CHECK(after.find("role=left_hand bone=Bip01 Tail\n") != std::string::npos);
     }
 
+    // ---- The Up axis per skeleton (`skeleton skeleton=<hex> up=...`) ----
+    {
+        // Parse / serialize round trip; unknown lines and fields kept; the last `up` wins.
+        const std::string text =
+            "RAVROLES 1\n"
+            "map skeleton=0123456789abcdef role=left_heel bone=mixamorig:LeftFoot\n"
+            "skeleton skeleton=0123456789abcdef up=z tint=red\n"
+            "future line kept\n"
+            "skeleton skeleton=fedcba9876543210 up=y\n"
+            "skeleton skeleton=fedcba9876543210 up=sideways\n"
+            "skeleton broken\n";
+        RoleMapFile f;
+        CHECK(ParseRoleMap(text, &f));
+        CHECK(SerializeRoleMap(f) == text);
+        CHECK(f.lines.size() == 6);
+        if (f.lines.size() == 6) {
+            CHECK(f.lines[1].is_skeleton && f.lines[1].Get("up") == "z" && f.lines[1].Get("tint") == "red");
+            CHECK(!f.lines[5].is_skeleton && f.lines[5].raw == "skeleton broken");  // no skeleton= : raw
+        }
+        CHECK(UpAxisInFile(f, "0123456789abcdef") == UpAxisChoice::Z);
+        CHECK(UpAxisInFile(f, "fedcba9876543210") == UpAxisChoice::Auto);  // last one wins, unknown = auto
+        CHECK(UpAxisInFile(f, "1111111111111111") == UpAxisChoice::Auto);
+        // A change keeps the line's other fields and the other lines.
+        SetUpAxisInFile(f, "0123456789abcdef", UpAxisChoice::Y);
+        CHECK(UpAxisInFile(f, "0123456789abcdef") == UpAxisChoice::Y);
+        std::string back = SerializeRoleMap(f);
+        CHECK(back.find("skeleton skeleton=0123456789abcdef tint=red up=y\n") != std::string::npos);
+        CHECK(back.find("future line kept\n") != std::string::npos);
+        CHECK(back.find("map skeleton=0123456789abcdef role=left_heel bone=mixamorig:LeftFoot\n") != std::string::npos);
+        // Auto removes the field; a line left with its skeleton only goes.
+        SetUpAxisInFile(f, "fedcba9876543210", UpAxisChoice::Auto);
+        back = SerializeRoleMap(f);
+        CHECK(back.find("fedcba9876543210") == std::string::npos);
+        SetUpAxisInFile(f, "0123456789abcdef", UpAxisChoice::Auto);
+        back = SerializeRoleMap(f);
+        CHECK(back.find("skeleton skeleton=0123456789abcdef tint=red\n") != std::string::npos);
+        // A new skeleton gets a line of its own.
+        SetUpAxisInFile(f, "2222222222222222", UpAxisChoice::Z);
+        CHECK(SerializeRoleMap(f).find("skeleton skeleton=2222222222222222 up=z\n") != std::string::npos);
+
+        // On disk: shared by every clip of the rig (another order, another namespace), kept
+        // after a restart (read again from the file), next to the role mapping.
+        const fs::path    ru = root / "upaxis";
+        const std::string U = ru.u8string();
+        std::string       err;
+        CHECK(GetUpAxis(U, a) == UpAxisChoice::Auto);
+        CHECK(SetUpAxis(U, a, UpAxisChoice::Auto, &err));  // nothing to write
+        CHECK(!fs::exists(fs::u8path(RoleMapPath(U))));
+        CHECK(SetRoleBone(U, a, Role::LeftHeel, "mixamorig:LeftFoot", &err));
+        CHECK(SetUpAxis(U, a, UpAxisChoice::Z, &err));
+        CHECK(GetUpAxis(U, b) == UpAxisChoice::Z);
+        CHECK(GetUpAxis(U, other) == UpAxisChoice::Auto);
+        CHECK(GetRoleMapping(U, b)[R(Role::LeftHeel)] == 1);  // the roles are untouched
+        CHECK(SetUpAxis(U, b, UpAxisChoice::Y, &err));
+        CHECK(GetUpAxis(U, a) == UpAxisChoice::Y);
+        CHECK(SetUpAxis(U, a, UpAxisChoice::Auto, &err));
+        CHECK(GetUpAxis(U, a) == UpAxisChoice::Auto);
+        CHECK(ReadAll(fs::u8path(RoleMapPath(U))).find("skeleton ") == std::string::npos);
+    }
+
     std::error_code ec;
     fs::remove_all(root, ec);
     // ---- 10-5 frozen fixtures ----

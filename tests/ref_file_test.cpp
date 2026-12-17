@@ -79,6 +79,46 @@ int main()
         CHECK(e2.empty() && back.size() == 4);
         CHECK(FormatRefFile(back) == w);
     }
+    // ---- Story 10-9h: the other wave-3 kinds; jolt, spin, spin_end are side B; a kick as a step.
+    {
+        RefLine r;
+        std::string e;
+        for (const char* k : {"punch", "swing", "clap", "hand_body", "tap", "drag", "knee", "elbow"}) {
+            CHECK(ParseRefLine(std::string(k) + "\tL\tany\t1\tdraft\tmotion", &r, &e));
+            CHECK(!ParseRefLine(std::string(k) + "\tB\tany\t1\tdraft\tmotion", nullptr, &e));
+        }
+        for (const char* k : {"jolt", "spin", "spin_end", "sit", "fall"}) CHECK(ParseRefLine(std::string(k) + "\tB\tany\t1\tdraft\tmotion", &r, &e));
+        CHECK(ParseRefLine("punch\tR\tany\t0.97\tdraft\tmotion", &r, &e) && RefTarget(r, BenchConfig::Default) == "punch" &&
+              RefTarget(r, BenchConfig::Parts) == "punch");
+        CHECK(ParseRefLine("kick\tL\tany\t1.18\tdraft\tmotion", &r, &e) && RefTarget(r, BenchConfig::Default) == "kick" &&
+              RefTarget(r, BenchConfig::Parts).empty());
+        CHECK(ParseRefLine("kick\tL\ttoe\t1.18\tdraft\tmotion", &r, &e) && RefTarget(r, BenchConfig::Default).empty() &&
+              RefTarget(r, BenchConfig::Parts) == "kick_toe");
+        CHECK(ParseRefLine("kick_heel\tR\tany\t1\tdraft\tmotion", &r, &e) && RefTarget(r, BenchConfig::Parts) == "kick_heel");
+        CHECK(ParseRefLine("spin_end\tB\tany\t1.55\tdraft\tmotion", &r, &e) && RefTarget(r, BenchConfig::Default) == "spin_end");
+        // Story 10-9i: a heel tap (Hip Hop's heel drops), side L / R, scored in both configurations.
+        CHECK(ParseRefLine("heel_tap\tL\theel\t0.7625\tconfirmed\tclaude", &r, &e) && r.kind == "heel_tap" && r.part == "heel" &&
+              RefTarget(r, BenchConfig::Default) == "heel_tap" && RefTarget(r, BenchConfig::Parts) == "heel_tap");
+        CHECK(FoundTarget("heel_tap") == "heel_tap");
+        CHECK(!ParseRefLine("heel_tap\tB\theel\t1\tdraft\tmotion", nullptr, &e));
+    }
+    // ---- Story 10-12e: the body moves, side B, scored in both configurations; a detection at the
+    // peak on the start's row, a stop on a row of its own.
+    {
+        RefLine     r;
+        std::string e;
+        for (const char* k : {"crouch", "stand_up", "bend", "rise", "crouch_stop", "stand_up_stop", "bend_stop", "rise_stop",
+                              "dash", "dash_stop"}) {  // 10-12e-2: dash
+            CHECK(ParseRefLine(std::string(k) + "\tB\tany\t1.9\tdraft\tmotion", &r, &e) && r.side == 'B');
+            CHECK(RefTarget(r, BenchConfig::Default) == k && RefTarget(r, BenchConfig::Parts) == k);
+            CHECK(FoundTarget(k) == k);
+        }
+        CHECK(FoundTarget("crouch_peak") == "crouch" && FoundTarget("stand_up_peak") == "stand_up" &&
+              FoundTarget("bend_peak") == "bend" && FoundTarget("rise_peak") == "rise" && FoundTarget("dash_peak") == "dash");
+        CHECK(!ParseRefLine("dash_peak\tB\tany\t1\tdraft\tmotion", nullptr, &e));
+        CHECK(!ParseRefLine("crouch_peak\tB\tany\t1\tdraft\tmotion", nullptr, &e));  // references mark the start
+        CHECK(!ParseRefLine("crouch_start\tB\tany\t1\tdraft\tmotion", nullptr, &e));
+    }
 
     // ---- Configuration targets.
     {

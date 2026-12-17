@@ -105,8 +105,13 @@ inline void ComputePose(const SceneSkeleton& skel, const SceneAnimation& anim, f
     t = glm::clamp(t, 0.0f, anim.duration);  // AC3: sample inside [0, duration]
 
     for (size_t i = 0; i < n; ++i) {
-        const glm::mat4 local = ComposeLocal(anim.channels[i], t);
-        const int parent = skel.bones[i].parentIdx;
+        const SceneBone& bone = skel.bones[i];
+        // The skipped non-joint ancestors (SceneBone::preTransform), then the joint's own local.
+        // Identity for most joints: skip the multiply so those poses stay bit-identical.
+        const glm::mat4 local = (bone.preTransform == glm::mat4(1.0f))
+                                    ? ComposeLocal(anim.channels[i], t)
+                                    : bone.preTransform * ComposeLocal(anim.channels[i], t);
+        const int parent = bone.parentIdx;
         // parentIdx < i (3.1 DFS invariant) => parent global already written this pass.
         scratch_global[i] = (parent < 0) ? local : scratch_global[parent] * local;
         out_palette[i] = scratch_global[i] * skel.bones[i].inverseBindMatrix;

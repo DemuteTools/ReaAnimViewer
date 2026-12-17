@@ -1,5 +1,5 @@
 -- @description ReaAnimViewer
--- @version 0.4.0
+-- @version 0.4.1
 -- @author Anthony Deneyer
 -- @about
 --   # ReaAnimViewer
@@ -12,10 +12,13 @@
 -- @links
 --   GitHub https://github.com/DemuteTools/ReaAnimViewer
 -- @changelog
---   New since 0.2.2:
---   - Auto-Tagging (event markers): footsteps, lift-offs, scuffs, jumps, landings, grabs and releases found from the bones' motion, plus your own rules, written as take or project markers
---   - Video rendering: frame camera shots in Video view and render picture + audio with REAPER's Render dialog
---   - Shortcuts window, Model / Skeleton switch and clip list; the viewer options in one tabbed menu
+--   New since 0.4.0:
+--   - Smart Detection finds many more events: Legs (Kick, Tap, Drag, Heel Tap, Knee), Arms (Punch, Swing, Clap, Hand on body, Slap, Elbow, the arms' Jump and Land), Body (Jolt, Spin, Sit and Fall, Crouch, Stand Up, Bend, Rise, Dash)
+--   - Marker at Peak, Start or Start & Stop on motions such as scuffs, kicks, swings, spins and body moves
+--   - Each event gets a confidence: doubtful events show in amber; Detect searches the sensitivity of every ticked type
+--   - Tagging panel reorganised: Smart Detection and Rules tabs, a chip per type, presets of ticked types
+--   - Up axis per skeleton (Auto / Y-up / Z-up): a Z-up FBX, such as Unreal's, stands upright, also when its root bone is animated
+--   - Fixes: skinned GLB textures (UVs and normals), glTF roughness, floating windows
 -- @provides
 --   [nomain] .
 --   [win64 extension] reaper_animviewer.dll https://github.com/DemuteTools/ReaAnimViewer/releases/download/v$version/$path

@@ -25,9 +25,18 @@ ReaAnimViewer is a native REAPER extension (a `.dll`, plus a small video FX that
 
 ---
 
-## What's New in 0.4.0
+## What's New in 0.4.1
 
-New since 0.2.2:
+New since 0.4.0:
+
+- **Smart Detection finds many more events:** Legs (Kick, Tap, Drag, Heel Tap, Knee), Arms (Punch, Swing, Clap, Hand on body, Slap, Elbow, the arms' Jump and Land) and Body (Jolt, Spin, Sit and Fall, Crouch, Stand Up, Bend, Rise, Dash). See [Auto-Tagging (Event Markers)](#auto-tagging-event-markers).
+- **Marker at** Peak, Start or Start & Stop on motions such as scuffs, kicks, swings, spins and body moves.
+- **Confidence:** each event found gets one; doubtful events show in amber. **Detect** searches the sensitivity of every ticked type.
+- **Tagging panel reorganised:** Smart Detection and Rules tabs, a chip per type, presets of ticked types.
+- **Up axis** per skeleton (Auto / Y-up / Z-up): a Z-up FBX, such as Unreal's, stands upright, also when its root bone is animated.
+- **Fixes:** skinned GLB textures (UVs and normals), glTF roughness, floating windows.
+
+New in 0.4.0 (since 0.2.2):
 
 - **Auto-Tagging (event markers):** RAV finds footsteps, lift-offs, scuffs, jumps, landings, grabs and releases from the way the bones move, plus any event you describe with your own rules, and writes them as take or project markers. See [Auto-Tagging (Event Markers)](#auto-tagging-event-markers).
 - **Video rendering:** frame camera shots in Video view and render picture + audio with REAPER's own Render dialog. See [Rendering Video](#rendering-video).
@@ -37,7 +46,7 @@ New since 0.2.2:
 
 ## Table of Contents
 
-- [What's New in 0.4.0](#whats-new-in-040)
+- [What's New in 0.4.1](#whats-new-in-041)
 - [Installation](#installation)
   - [Install with the Demute Reaper Toolkit (easiest)](#install-with-the-demute-reaper-toolkit-easiest)
   - [Install with ReaPack](#install-with-reapack)

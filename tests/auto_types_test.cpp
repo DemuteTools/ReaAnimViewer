@@ -163,13 +163,17 @@ void TestKnownValues()
     CHECK(std::string(AutoCategoryLabel(AutoCategory::Body)) == "Body");
     CHECK(std::string(AutoCategoryRow(AutoCategory::Body).sound_part) == "body");
     // Stories 10-9g, 10-9f, 10-9b: Body holds Jolt, Spin, Sit and Fall (sideless), Legs Knee, Arms Elbow.
+    // Story 10-12e: and the body moves, Crouch, Stand Up, Bend, Rise; 10-12e-2: Dash.
     CHECK(AutoTypesOf(AutoCategory::Body) ==
-          std::vector<AutoType>({AutoType::Jolt, AutoType::Spin, AutoType::Sit, AutoType::Fall}));
+          std::vector<AutoType>({AutoType::Jolt, AutoType::Spin, AutoType::Sit, AutoType::Fall, AutoType::Crouch,
+                                 AutoType::StandUp, AutoType::Bend, AutoType::Rise, AutoType::Dash}));
     {
         const BodyPart* body = FindBodyPart("body");
         CHECK(body && body->has_category && body->category == AutoCategory::Body && body->label == "Body" &&
-              body->types.size() == 5 && body->types[0].word == "jolt" && body->types[1].word == "spin" &&
-              body->types[2].word == "sit" && body->types[3].word == "fall" && body->types[4].word == "rules");
+              body->types.size() == 10 && body->types[0].word == "jolt" && body->types[1].word == "spin" &&
+              body->types[2].word == "sit" && body->types[3].word == "fall" && body->types[4].word == "crouch" &&
+              body->types[5].word == "stand_up" && body->types[6].word == "bend" && body->types[7].word == "rise" &&
+              body->types[8].word == "dash" && body->types[9].word == "rules");
     }
     CHECK(AutoCategoryOf(AutoType::Knee) == AutoCategory::Legs && AutoCategoryOf(AutoType::Elbow) == AutoCategory::Arms);
     CHECK(AutoMarkerName(AutoKind::Knee, 'L') == "Knee L" && AutoMarkerName(AutoKind::Elbow, 'R') == "Elbow R" &&
@@ -186,7 +190,7 @@ void TestKnownValues()
         CHECK(AutoPhysicsParams(AutoType::Knee, 100.0, false).contact_speed == d0.contact_speed);
     }
     // Story 10-9k: Arms > Jump, Land: markers apart from Legs Jump / Land, replacing the Swing of
-    // their hand within their run, never raised by Detect, the sensitivity dividing the arm speed.
+    // their hand within their run, the sensitivity dividing the arm speed.
     {
         CHECK(std::string(AutoTypeLabel(AutoType::ArmJump)) == "Jump" &&
               std::string(AutoTypeLabel(AutoType::ArmLand)) == "Land");
@@ -201,7 +205,7 @@ void TestKnownValues()
         for (AutoType t : {AutoType::ArmJump, AutoType::ArmLand}) {
             const AutoTypeInfo& r = AutoTypeRow(t);
             CHECK(r.replaces == -1 && r.replaces_in_span == static_cast<int>(AutoType::Swing) && r.replaces_own_side);
-            CHECK(r.no_sens_raise && !r.start_option && !r.part_split && !r.sideless && !r.shared_sides);
+            CHECK(!r.start_option && !r.part_split && !r.sideless && !r.shared_sides);
             CHECK(AutoKindsOf(t).size() == 1);
         }
         const PhysicsParams d0;
@@ -209,24 +213,24 @@ void TestKnownValues()
         CHECK(AutoPhysicsParams(AutoType::ArmLand, 0.0, false).arm_land_speed == d0.arm_land_speed * 2.0);
         CHECK(AutoPhysicsParams(AutoType::ArmJump, 100.0, false).swing_speed == d0.swing_speed);
     }
-    // Story 10-9n: Arms > Strike: replacing its hand's Swing over its run and its Arms Land at its
-    // peak, never raised by Detect, the sensitivity dividing its speed.
+    // Story 10-9o: Arms > Punch, every blow (10-9n's Strike folded in): replacing its hand's Swing
+    // over its run and its Arms Land over its span, the sensitivity
+    // dividing both its speeds (straight and arc); Stop (punch), Peak (punch_peak), Start.
     {
-        CHECK(std::string(AutoTypeLabel(AutoType::Strike)) == "Strike" &&
-              std::string(AutoTypeRow(AutoType::Strike).undo_label) == "Strike");
-        CHECK(AutoCategoryOf(AutoType::Strike) == AutoCategory::Arms);
-        CHECK(AutoMarkerName(AutoKind::Strike, 'L') == "Strike L" && AutoMarkerName(AutoKind::Strike, 'R') == "Strike R");
-        CHECK(std::string(AutoKindWord(AutoKind::Strike)) == "strike" && std::string(AutoTypeWord(AutoType::Strike)) == "strike");
-        const AutoTypeInfo& r = AutoTypeRow(AutoType::Strike);
-        CHECK(r.replaces == static_cast<int>(AutoType::ArmLand) && r.replaces_in_span == static_cast<int>(AutoType::Swing) &&
-              r.replaces_own_side);
-        CHECK(r.no_sens_raise && !r.start_option && !r.part_split && !r.sideless && !r.shared_sides);
-        CHECK(AutoKindsOf(AutoType::Strike).size() == 1 && AutoTypeOfKind(AutoKind::Strike) == AutoType::Strike);
-        CHECK(r.hint && std::string(r.hint).find("Gear") != std::string::npos);
+        CHECK(std::string(AutoTypeLabel(AutoType::Punch)) == "Punch" && kAutoTypeCount == 31);
+        CHECK(AutoMarkerName(AutoKind::Punch, 'L') == "Punch L" && AutoMarkerName(AutoKind::PunchPeak, 'R') == "Punch R");
+        CHECK(std::string(AutoKindWord(AutoKind::PunchPeak)) == "punch_peak" && AutoTypeOfKind(AutoKind::PunchPeak) == AutoType::Punch);
+        CHECK(!AutoKindFromWord("strike", nullptr));
+        const AutoTypeInfo& r = AutoTypeRow(AutoType::Punch);
+        CHECK(r.replaces == static_cast<int>(AutoType::ArmLand) && r.replaces_in_span == -1 &&
+              r.replaces_own_side && r.replaces_span);
+        CHECK(r.start_option && !r.part_split && !r.sideless && !r.shared_sides);
+        CHECK(AutoKindsOf(AutoType::Punch).size() == 3 && AutoKindRow(AutoKind::PunchPeak).sound_key == AutoKind::Punch);
+        CHECK(r.hint && std::string(r.hint).find("Switch") != std::string::npos);
         const PhysicsParams d0;
-        CHECK(AutoPhysicsParams(AutoType::Strike, 100.0, false).strike_speed == d0.strike_speed / 2.0);
-        CHECK(AutoPhysicsParams(AutoType::Strike, 0.0, false).strike_speed == d0.strike_speed * 2.0);
-        CHECK(AutoPhysicsParams(AutoType::Strike, 100.0, false).swing_speed == d0.swing_speed);
+        CHECK(AutoPhysicsParams(AutoType::Punch, 100.0, false).punch_arc_speed == d0.punch_arc_speed / 2.0);
+        CHECK(AutoPhysicsParams(AutoType::Punch, 0.0, false).punch_speed == d0.punch_speed * 2.0);
+        CHECK(AutoPhysicsParams(AutoType::Punch, 100.0, false).swing_speed == d0.swing_speed);
     }
     CHECK(AutoKindRow(AutoKind::PivotHeel).degrees && !AutoKindRow(AutoKind::SlideHeel).degrees);
     CHECK(AutoKindRow(AutoKind::SlideToeLongest).scuff == ScuffParts::Longest && !AutoKindRow(AutoKind::SlideToeLongest).scuff_heel);
@@ -238,19 +242,26 @@ void TestKnownValues()
     // 10-9a-3: on the foot (no type is sideless), Combined / Separate on lift-off, jump and land.
     for (int t = 0; t < kAutoTypeCount; ++t) {
         const AutoType tt = static_cast<AutoType>(t);
+        const bool move = tt == AutoType::Crouch || tt == AutoType::StandUp || tt == AutoType::Bend || tt == AutoType::Rise ||
+                          tt == AutoType::Dash;  // story 10-12e-2
         CHECK(AutoTypeRow(tt).sideless == (tt == AutoType::Jolt || tt == AutoType::Spin || tt == AutoType::Sit ||
-                                           tt == AutoType::Fall));  // stories 10-9g, 10-9f, 10-9b
+                                           tt == AutoType::Fall || move));  // stories 10-9g, 10-9f, 10-9b, 10-12e
         CHECK(AutoTypeRow(tt).part_split ==
               (tt == AutoType::LiftOff || tt == AutoType::Jump || tt == AutoType::Land || tt == AutoType::Kick));
-        // Story 10-9c: Peak / Start on the whooshes, and Detect never raises them. Story 10-9j:
+        // Story 10-9c: Peak / Start on the whooshes. Story 10-9j:
         // and on the scuffs, Start by default.
         const bool whoosh = tt == AutoType::Kick || tt == AutoType::Swing || tt == AutoType::Punch;
         const bool scuff = tt == AutoType::Slide || tt == AutoType::Pivot || tt == AutoType::HandPivot;
-        CHECK(AutoTypeRow(tt).start_option == (whoosh || scuff));
-        CHECK(AutoStartDefault(tt) == scuff);
-        if (whoosh) CHECK(AutoTypeRow(tt).no_sens_raise);
-        if (scuff) CHECK(!AutoTypeRow(tt).no_sens_raise);
-        CHECK(AutoSettings().at_start[t] == scuff);
+        // Story 10-12e: the body moves too, Start by default, with Start & Stop (stop_option).
+        // Story 10-12e-3: Start & Stop on every motion but Punch; Drag and Spin get Peak / Start
+        // (Start by default), Spin Start & Stop by default.
+        const bool spin_drag = tt == AutoType::Spin || tt == AutoType::Drag;
+        CHECK(AutoTypeRow(tt).start_option == (whoosh || scuff || move || spin_drag));
+        CHECK(AutoTypeRow(tt).stop_option == (AutoTypeRow(tt).start_option && tt != AutoType::Punch));
+        CHECK(AutoTypeRow(tt).stop_mark == (tt == AutoType::Punch));
+        CHECK(AutoStartDefault(tt) == (scuff || move || spin_drag));
+        CHECK(AutoSettings().at_start[t] == (scuff || move || spin_drag));
+        CHECK(AutoSettings().with_stop[t] == (tt == AutoType::Spin) && AutoStopDefault(tt) == (tt == AutoType::Spin));
     }
     CHECK(AutoCategoryOf(AutoType::Jump) == AutoCategory::Legs && AutoCategoryOf(AutoType::Land) == AutoCategory::Legs);
     CHECK(std::string(AutoKindWord(AutoKind::Jump)) == "jump" && std::string(AutoKindWord(AutoKind::Land)) == "land");
@@ -303,8 +314,12 @@ void TestKnownValues()
     CHECK(std::string(AutoKindRow(AutoKind::Jolt).strength_unit) == "g" && !AutoKindRow(AutoKind::Jolt).degrees);
     CHECK(AutoMarkerName(AutoKind::Jolt, 'L') == "Jolt" && AutoMarkerName(AutoKind::Jolt, 'B') == "Jolt");
     CHECK(AutoSoundKey(AutoKind::Jolt, 'L') == "jolt:B" && AutoSoundKey(AutoKind::Jolt, 'B') == "jolt:B");
-    for (int k = 0; k < kAutoKindCount; ++k)
-        if (static_cast<AutoKind>(k) != AutoKind::Jolt) CHECK(AutoKindRow(static_cast<AutoKind>(k)).strength_unit == nullptr);
+    for (int k = 0; k < kAutoKindCount; ++k) {
+        const AutoKindInfo& r = AutoKindRow(static_cast<AutoKind>(k));
+        if (r.type == AutoType::Bend || r.type == AutoType::Rise)  // story 10-12e: the trunk's fold rate
+            CHECK(r.strength_unit && std::string(r.strength_unit) == "deg/s");
+        else if (static_cast<AutoKind>(k) != AutoKind::Jolt) CHECK(r.strength_unit == nullptr);
+    }
     const PhysicsParams jo = AutoPhysicsParams(AutoType::Jolt, 100.0, false);
     CHECK(jo.jolt_min_g == d.jolt_min_g / 2.0 && jo.contact_speed == d.contact_speed && !SameAutoAnalysis(jo, d));
 }
@@ -369,6 +384,13 @@ void TestRoles()
                     for (int q = 0; q < kFootPartCount; ++q) want.push_back(FootPartRole(fs, q));
             } else if (r.type == AutoType::Spin) {  // story 10-9f: the hips and the hip line
                 want = {Role::Hips, Role::LeftUpLeg, Role::RightUpLeg};
+            } else if (r.type == AutoType::Crouch || r.type == AutoType::StandUp ||
+                       r.type == AutoType::Dash) {  // story 10-12e: as a jump (10-12e-2: Dash too)
+                want.push_back(Role::Hips);
+                for (char fs : {'L', 'R'})
+                    for (int q = 0; q < kFootPartCount; ++q) want.push_back(FootPartRole(fs, q));
+            } else if (r.type == AutoType::Bend || r.type == AutoType::Rise) {  // the trunk and the facing
+                want = {Role::Hips, Role::Spine, Role::Chest, Role::Neck, Role::LeftUpLeg, Role::RightUpLeg};
             } else if (side == 'B') {
                 continue;  // a sided kind has no B block
             } else if (r.type == AutoType::Slap) {  // story 10-9l: its hand, then its finger
@@ -387,10 +409,11 @@ void TestRoles()
     }
 }
 
-// Story 10-9j: a scuff's Peak twin's Start kind ("pivot_heel_peak" -> pivot_heel); any other kind
-// itself.
+// Story 10-9j: a scuff's Peak twin's Start kind ("pivot_heel_peak" -> pivot_heel); story 10-12e-3:
+// a stop kind's Start kind ("pivot_heel_longest_stop" -> pivot_heel_longest); any other kind itself.
 AutoKind StartKindOf(AutoKind k)
 {
+    if (AutoKindRow(k).at_stop) return AutoStartKindOfStop(k);
     const std::string w = AutoKindWord(k), tail = "_peak";
     AutoKind          out = k;
     if (w.size() > tail.size() && w.compare(w.size() - tail.size(), tail.size(), tail) == 0)
@@ -415,18 +438,29 @@ void TestRowInvariants()
             const AutoKind rs = StartKindOf(r.kind), os = StartKindOf(o.kind);
             const bool hand_pivot_pair = (rs == AutoKind::HandPivot && os == AutoKind::HandPivotAny) ||
                                          (rs == AutoKind::HandPivotAny && os == AutoKind::HandPivot);
+            // Story 10-9o: Punch at its stop and at its peak (a mode) read their own source.
+            const bool punch_pair = (r.kind == AutoKind::Punch && o.kind == AutoKind::PunchPeak) ||
+                                    (r.kind == AutoKind::PunchPeak && o.kind == AutoKind::Punch);
             // Story 10-9c: a Peak kind and its Start twin read their own source.
-            if (hand_pivot_pair || r.at_start != o.at_start) CHECK(r.sigs[0].source != o.sigs[0].source);
+            // Story 10-12e: a stop kind reads its own source too (story 10-12e-3: but Spin's, whose
+            // start and end come from one source, told apart by their match).
+            const bool spin_pair = r.type == AutoType::Spin && (r.kind == AutoKind::SpinEnd || o.kind == AutoKind::SpinEnd) &&
+                                   (r.kind == AutoKind::Spin || o.kind == AutoKind::Spin);
+            if (spin_pair) CHECK(r.sigs[0].source == o.sigs[0].source && r.sigs[0].match != o.sigs[0].match);
+            else if (hand_pivot_pair || punch_pair || r.at_start != o.at_start || r.at_stop != o.at_stop)
+                CHECK(r.sigs[0].source != o.sigs[0].source);
             else CHECK(r.sigs[0].source == o.sigs[0].source);
         }
         if (r.scuff != ScuffParts::Combined) {
-            AutoKind ck = r.type == AutoType::Slide ? AutoKind::Slide : AutoKind::Pivot;
-            if (StartKindOf(r.kind) != r.kind) ck = r.type == AutoType::Slide ? AutoKind::SlidePeak : AutoKind::PivotPeak;
+            const bool peak = StartKindOf(r.kind) != r.kind && !r.at_stop;
+            AutoKind   ck = r.type == AutoType::Slide ? AutoKind::Slide : AutoKind::Pivot;
+            if (peak) ck = r.type == AutoType::Slide ? AutoKind::SlidePeak : AutoKind::PivotPeak;
+            if (r.at_stop) ck = r.type == AutoType::Slide ? AutoKind::SlideStop : AutoKind::PivotStop;  // story 10-12e-3
             const AutoKindInfo& combined = AutoKindRow(ck);
             CHECK(combined.scuff == ScuffParts::Combined && combined.type == r.type);
             if (r.scuff == ScuffParts::EachPart) CHECK(r.sigs[0].source != combined.sigs[0].source);
             // Story 10-9j: a Longest part Peak twin times the part that holds longest (its own source).
-            else CHECK((r.sigs[0].source == combined.sigs[0].source) == (StartKindOf(r.kind) == r.kind));
+            else CHECK((r.sigs[0].source == combined.sigs[0].source) == !peak);
         }
     }
     // Story 10-10a: every type's confidence probes at least one of its sensitivity fields (its

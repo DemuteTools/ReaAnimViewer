@@ -19,7 +19,8 @@ set(RAV_AUTO_SRCS ../src/auto_detect.cpp ../src/auto_types.cpp ../src/auto_types
                   ../src/auto_types_arm_jump.cpp  # 10-9k
                   ../src/scuff_peak.cpp  # 10-9j
                   ../src/auto_types_slap.cpp  # 10-9l
-                  ../src/auto_types_strike.cpp)  # 10-9n
+                  ../src/auto_types_punch.cpp  # 10-9o
+                  ../src/auto_types_body_move.cpp)  # 10-12e
 
 enable_testing()
 
@@ -107,6 +108,25 @@ add_executable(skeleton_overlay_test skeleton_overlay_test.cpp)
 target_include_directories(skeleton_overlay_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 add_test(NAME skeleton_overlay COMMAND skeleton_overlay_test)
 
+# The Up axis per skeleton: rotation, Auto guess, setting (src/up_axis.h).
+add_executable(up_axis_test up_axis_test.cpp)
+target_include_directories(up_axis_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+add_test(NAME up_axis COMMAND up_axis_test)
+
+# ComputePose with a non-identity SceneBone::preTransform (src/animation.h). Needs glm: the plugin
+# build's copy (build/_deps/glm-src) or RAV_GLM_DIR; skipped (with a message) when not found.
+find_path(RAV_GLM_DIR glm/glm.hpp HINTS ${CMAKE_CURRENT_SOURCE_DIR}/../build/_deps/glm-src)
+if(RAV_GLM_DIR)
+    add_executable(compute_pose_test compute_pose_test.cpp)
+    # stubs: <windows.h> and <gl/GL.h> for the Windows-only scene.h on a host (as tools/fbx_dump).
+    target_include_directories(compute_pose_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src
+                               ${CMAKE_CURRENT_SOURCE_DIR}/../tools/fbx_dump/stubs)
+    target_include_directories(compute_pose_test SYSTEM PRIVATE ${RAV_GLM_DIR})
+    add_test(NAME compute_pose COMMAND compute_pose_test)
+else()
+    message(STATUS "glm not found: compute_pose_test skipped (set RAV_GLM_DIR)")
+endif()
+
 # Issue #1 -- "Locate textures...": file-name extraction + search/copy (src/texture_locate.h).
 add_executable(texture_locate_test texture_locate_test.cpp ../src/texture_locate.cpp)
 target_include_directories(texture_locate_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
@@ -163,6 +183,21 @@ add_executable(auto_spin_test auto_spin_test.cpp ${RAV_AUTO_SRCS} ../src/motion_
                ../src/rule_record.cpp ../src/event_list.cpp ../src/tagging_signal.cpp)
 target_include_directories(auto_spin_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 add_test(NAME auto_spin COMMAND auto_spin_test)
+# Story 10-12e -- the body moves, Crouch, Stand Up, Bend, Rise (src/auto_types_body_move.cpp); 10-12e-2: Dash.
+add_executable(body_move_test body_move_test.cpp ${RAV_AUTO_SRCS} ../src/motion_physics.cpp ../src/motion_whoosh.cpp ../src/bone_events.cpp
+               ../src/rule_record.cpp ../src/event_list.cpp ../src/tagging_signal.cpp ../src/sound_assign.cpp
+               ../src/sound_auto_assign.cpp ../src/sound_populate_plan.cpp ../src/sound_switch.cpp ../src/sound_draw.cpp
+               ../src/sound_place_plan.cpp ../src/sound_entries.cpp ../src/sound_record.cpp ../src/sound_zones.cpp)
+target_include_directories(body_move_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+add_test(NAME body_move COMMAND body_move_test)
+# Story 10-12e-3 -- Start & Stop on every motion type, Drag / Spin Peak, the Marker at helper.
+add_executable(start_stop_test start_stop_test.cpp ${RAV_AUTO_SRCS} ../src/motion_physics.cpp ../src/motion_whoosh.cpp
+               ../src/bone_events.cpp ../src/rule_record.cpp ../src/event_list.cpp ../src/tagging_signal.cpp
+               ../src/sound_assign.cpp ../src/sound_auto_assign.cpp ../src/sound_populate_plan.cpp ../src/sound_switch.cpp
+               ../src/sound_draw.cpp ../src/sound_place_plan.cpp ../src/sound_entries.cpp ../src/sound_record.cpp
+               ../src/sound_zones.cpp)
+target_include_directories(start_stop_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+add_test(NAME start_stop COMMAND start_stop_test)
 # Story 10-9e -- foot taps and drags (src/foot_taps.h), and their Tap / Drag rows through Detect.
 add_executable(foot_taps_test foot_taps_test.cpp ${RAV_AUTO_SRCS} ../src/motion_physics.cpp ../src/motion_whoosh.cpp ../src/bone_events.cpp
                ../src/rule_record.cpp ../src/event_list.cpp ../src/tagging_signal.cpp)
@@ -184,11 +219,12 @@ add_executable(hand_slap_test hand_slap_test.cpp ${RAV_AUTO_SRCS} ../src/motion_
                ../src/rule_record.cpp ../src/event_list.cpp ../src/tagging_signal.cpp)
 target_include_directories(hand_slap_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 add_test(NAME hand_slap COMMAND hand_slap_test)
-# Story 10-9n -- Arms > Strike (src/auto_types_strike.cpp) through Detect, and its Swing replacement.
-add_executable(strike_test strike_test.cpp ${RAV_AUTO_SRCS} ../src/motion_physics.cpp ../src/motion_whoosh.cpp ../src/bone_events.cpp
+# Story 10-9o -- Arms > Punch, every fist blow (src/auto_types_punch.cpp, motion_whoosh.cpp) through
+# Detect: its Stop / Peak / Start markers, the arc blows, its Swing replacement, the counter-arm.
+add_executable(punch_test punch_test.cpp ${RAV_AUTO_SRCS} ../src/motion_physics.cpp ../src/motion_whoosh.cpp ../src/bone_events.cpp
                ../src/rule_record.cpp ../src/event_list.cpp ../src/tagging_signal.cpp)
-target_include_directories(strike_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
-add_test(NAME strike COMMAND strike_test)
+target_include_directories(punch_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+add_test(NAME punch COMMAND punch_test)
 
 add_executable(bone_roles_test bone_roles_test.cpp ../src/bone_events.cpp)
 target_include_directories(bone_roles_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
@@ -273,7 +309,7 @@ add_executable(sound_record_test sound_record_test.cpp ../src/sound_record.cpp .
 target_include_directories(sound_record_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 add_test(NAME sound_record COMMAND sound_record_test)
 # 13-35 -- Sync placed sounds: prints, behind, hand edits, the Library's view (src/sound_sync_plan.h).
-add_executable(sound_sync_plan_test sound_sync_plan_test.cpp ../src/sound_sync_plan.cpp ../src/sound_record.cpp ../src/sound_zones.cpp ../src/sound_entries.cpp ../src/rule_record.cpp)
+add_executable(sound_sync_plan_test sound_sync_plan_test.cpp ../src/sound_sync_plan.cpp ../src/sound_record.cpp ../src/sound_zones.cpp ../src/sound_entries.cpp ../src/rule_record.cpp ../src/sound_switch.cpp ../src/library_tree_edit.cpp)
 target_include_directories(sound_sync_plan_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 add_test(NAME sound_sync_plan COMMAND sound_sync_plan_test)
 

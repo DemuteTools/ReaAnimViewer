@@ -34,8 +34,17 @@
 //     marker, colour, role key and sound key), in the order of the kinds it pairs with; the type's
 //     first kind's flavour is the default (story 10-9j: the scuffs' kinds say `at_start`, their
 //     Peak twins do not, so Start stays their default); the widget, the settings and the block
-//     kept across a switch follow the row. `no_sens_raise` keeps Detect from raising a silent block
-//     of a type most clips do not have.
+//     kept across a switch follow the row. Story 10-9q: Detect's search raises every ticked type
+//     (a ticked type is one the user sees; a find after a raise reads doubtful).
+//   - a Start & Stop beside Peak / Start (story 10-12e): `stop_option` on a `start_option` type's
+//     row, and per Start kind a stop kind appended with `at_stop`, in the order of the Start kinds
+//     (its own marker "<the start kind's marker> Stop", colour and sound key, shared by two stop
+//     kinds of one marker as their Start kinds share theirs; static_assert below). Story
+//     10-12e-3: any such type, Peak-default ones too (kick, swing); its stop kinds' source is
+//     usually its Start kind's events re-timed at their end (AutoEventsAtEnd, no new detection);
+//     `stop_default` makes Start & Stop its default (Spin). The "Marker at" component
+//     (tagging_view_ui.cpp, any category, its options from the row: AutoMarkAtOptions), the stop
+//     kinds' blocks (KindsOf, AutoSettings::with_stop) and the settings follow the row.
 // Adding a signature to a kind (story 10-9a-2): a new way to recognise the same event, for an
 // edge case the kind's other signatures miss. Append {name, event source, match} to the kind's
 // `sigs` (at most kAutoMaxSignatures, contiguous); its source and match live in the category's
@@ -245,9 +254,78 @@ bool AutoMissingArmJump(char side, const std::vector<int>& role_to_bone);
 void AutoLanesArmJump(const AutoLaneArgs& args, std::vector<AutoLane>& out, std::string& reason);
 void AutoLanesArmLand(const AutoLaneArgs& args, std::vector<AutoLane>& out, std::string& reason);
 
-// auto_types_strike.cpp (story 10-9n: arc blows; parts, match and roles are Swing's)
-std::vector<PhysicsEvent> AutoSourceStrike(const PhysicsAnalysis& a, const PhysicsParams& p);
-void AutoLanesStrike(const AutoLaneArgs& args, std::vector<AutoLane>& out, std::string& reason);
+// auto_types_punch.cpp (story 10-9o: every fist blow, straight or arc; Swing's counter-arm)
+std::vector<PhysicsEvent> AutoSourcePunchStop(const PhysicsAnalysis& a, const PhysicsParams& p);
+std::vector<PhysicsEvent> AutoSourcePunchPeak(const PhysicsAnalysis& a, const PhysicsParams& p);
+std::vector<PhysicsEvent> AutoSourcePunchStart(const PhysicsAnalysis& a, const PhysicsParams& p);
+std::vector<PhysicsEvent> AutoSourceSwing(const PhysicsAnalysis& a, const PhysicsParams& p);
+std::vector<PhysicsEvent> AutoSourceSwingStart(const PhysicsAnalysis& a, const PhysicsParams& p);
+void AutoLanesPunchBlow(const AutoLaneArgs& args, std::vector<AutoLane>& out, std::string& reason);
+
+// auto_types_body_move.cpp (story 10-12e: crouch, stand up, bend, rise)
+std::vector<PhysicsEvent> AutoSourceBodyMoveStart(const PhysicsAnalysis& a, const PhysicsParams& p);
+std::vector<PhysicsEvent> AutoSourceBodyMovePeak(const PhysicsAnalysis& a, const PhysicsParams& p);
+std::vector<PhysicsEvent> AutoSourceBodyMoveStop(const PhysicsAnalysis& a, const PhysicsParams& p);
+void AutoPartsBodyMoveHips(bool separate, const std::vector<int>& role_to_bone, std::vector<std::string>& out);
+void AutoPartsBodyMoveTrunk(bool separate, const std::vector<int>& role_to_bone, std::vector<std::string>& out);
+bool AutoMatchCrouch(const PhysicsEvent& e, const PhysicsAnalysis& a, char side);
+bool AutoMatchStandUp(const PhysicsEvent& e, const PhysicsAnalysis& a, char side);
+bool AutoMatchBend(const PhysicsEvent& e, const PhysicsAnalysis& a, char side);
+bool AutoMatchRise(const PhysicsEvent& e, const PhysicsAnalysis& a, char side);
+bool AutoMissingBodyMoveHips(char side, const std::vector<int>& role_to_bone);
+bool AutoMissingBodyMoveTrunk(char side, const std::vector<int>& role_to_bone);
+void AutoLanesCrouch(const AutoLaneArgs& args, std::vector<AutoLane>& out, std::string& reason);
+void AutoLanesStandUp(const AutoLaneArgs& args, std::vector<AutoLane>& out, std::string& reason);
+void AutoLanesBend(const AutoLaneArgs& args, std::vector<AutoLane>& out, std::string& reason);
+void AutoLanesRise(const AutoLaneArgs& args, std::vector<AutoLane>& out, std::string& reason);
+std::vector<Role> AutoRolesBodyMoveHips(char side);
+std::vector<Role> AutoRolesBodyMoveTrunk(char side);
+// auto_types_body_move.cpp (story 10-12e-2: dash)
+std::vector<PhysicsEvent> AutoSourceDashStart(const PhysicsAnalysis& a, const PhysicsParams& p);
+std::vector<PhysicsEvent> AutoSourceDashPeak(const PhysicsAnalysis& a, const PhysicsParams& p);
+std::vector<PhysicsEvent> AutoSourceDashStop(const PhysicsAnalysis& a, const PhysicsParams& p);
+bool AutoMatchDash(const PhysicsEvent& e, const PhysicsAnalysis& a, char side);
+void AutoLanesDash(const AutoLaneArgs& args, std::vector<AutoLane>& out, std::string& reason);
+// foot_taps.cpp, auto_types_spin.cpp (story 10-12e-3: the Peak twins of Drag and Spin)
+std::vector<PhysicsEvent> AutoSourceDragPeak(const PhysicsAnalysis& a, const PhysicsParams& p);
+std::vector<PhysicsEvent> AutoSourceSpinPeak(const PhysicsAnalysis& a, const PhysicsParams& p);
+
+namespace {
+
+// Story 10-12e-3: the stop kinds' sources: their Start kinds' events, re-timed at their end
+// (AutoEventsAtEnd). Each a function of its own (AutoEvents computes a source once per analysis).
+// The whooshes read their Peak events (the same runs): on a loop a run starting before the seam
+// has its Start event's time wrapped past its end, its Peak event's time never.
+std::vector<PhysicsEvent> AutoSourceFootStop(const PhysicsAnalysis& a, const PhysicsParams& p)
+{
+    return AutoEventsAtEnd(AutoSourceFoot(a, p), a);
+}
+std::vector<PhysicsEvent> AutoSourceFootPartsStop(const PhysicsAnalysis& a, const PhysicsParams& p)
+{
+    return AutoEventsAtEnd(AutoSourceFootParts(a, p), a);
+}
+std::vector<PhysicsEvent> AutoSourceHandStop(const PhysicsAnalysis& a, const PhysicsParams& p)
+{
+    return AutoEventsAtEnd(AutoSourceHand(a, p), a);
+}
+std::vector<PhysicsEvent> AutoSourceHandAnyStop(const PhysicsAnalysis& a, const PhysicsParams& p)
+{
+    return AutoEventsAtEnd(AutoSourceHandAny(a, p), a);
+}
+std::vector<PhysicsEvent> AutoSourceWhooshStop(const PhysicsAnalysis& a, const PhysicsParams& p)
+{
+    return AutoEventsAtEnd(AutoSourceWhoosh(a, p), a);
+}
+std::vector<PhysicsEvent> AutoSourceSwingStop(const PhysicsAnalysis& a, const PhysicsParams& p)
+{
+    return AutoEventsAtEnd(AutoSourceSwing(a, p), a);
+}
+std::vector<PhysicsEvent> AutoSourceDragStop(const PhysicsAnalysis& a, const PhysicsParams& p)
+{
+    return AutoEventsAtEnd(AutoSourceDrag(a, p), a);
+}
+
+}  // namespace
 
 namespace {
 
@@ -279,14 +357,15 @@ constexpr AutoTypeInfo kTypeRows[] = {
     {T::Slide, "Slide scuff", "Slide scuff", C::Legs,
      "A marker where a planted foot slides: Slide L / Slide R (combined),\n"
      "or Slide Heel L / Slide Toe L... (separate). At the slide's start, or where it rubs\n"
-     "fastest (Peak).",
-     "slide", {{&P::slide_speed, S::Divide}, {}}, &AutoPartsFootSplit, false, false, false, false, true},
+     "fastest (Peak). Start & Stop: also Slide Stop L... where it ends (a sound of its own).",
+     "slide", {{&P::slide_speed, S::Divide}, {}}, &AutoPartsFootSplit, false, false, false, true, -1, -1, false, 0u,
+     1.0, false, true},
     {T::Pivot, "Pivot scuff", "Pivot scuff", C::Legs,
      "A marker where a planted foot turns on its ball or heel: Pivot L / Pivot R (combined),\n"
      "or Pivot Heel L / Pivot Toe L... (separate). At the turn's start, or where the planted\n"
-     "part rubs fastest (Peak).",
+     "part rubs fastest (Peak). Start & Stop: also Pivot Stop L... where it ends (a sound of its own).",
      "pivot", {{&P::pivot_min_deg, S::Divide}, {&P::pivot_rate_dps, S::Divide}}, &AutoPartsFootBoth, false, false, false,
-     false, true},
+     true, -1, -1, false, 0u, 1.0, false, true},
     {T::Grab, "Grab", "Grab", C::Arms, "A marker where the hand lands on something: Grab L / Grab R.", "grab",
      {{&P::hand_contact_speed, S::Times}, {}}, &AutoPartsHands},
     {T::Release, "Release", "Release", C::Arms, "A marker where the hand leaves its support: Release L / Release R.",
@@ -294,9 +373,10 @@ constexpr AutoTypeInfo kTypeRows[] = {
     // Story 10-8e: the hand's Pivot scuff is named with its category in undo names.
     {T::HandPivot, "Pivot scuff", "Arms Pivot scuff", C::Arms,
      "A marker where a planted hand turns: Hand Pivot L / Hand Pivot R. At the turn's start,\n"
-     "or where the hand rubs fastest (Peak).", "hand_pivot",
+     "or where the hand rubs fastest (Peak). Start & Stop: also Hand Pivot Stop L / R where it\n"
+     "ends (a sound of its own).", "hand_pivot",
      {{&P::hand_pivot_min_deg, S::Divide}, {&P::hand_pivot_rate_dps, S::Divide}}, &AutoPartsHands, false, false, false,
-     false, true},
+     true, -1, -1, false, 0u, 1.0, false, true},
     // Story 10-9a: higher sensitivity = shorter flights count; story 10-9a-2: and a softer
     // push-off (jump_impulse_g) counts. Story 10-9a-3: on the foot that leaves last / touches
     // first (L / R), Combined / Separate.
@@ -305,13 +385,13 @@ constexpr AutoTypeInfo kTypeRows[] = {
      "both feet off while the body falls freely, right after a hard push off the ground,\n"
      "or into a free fall (a fall on the back). Separate: Jump Heel L / Jump Toe L...\n"
      "With Lift-off ticked, it replaces the lifts there.",
-     "jump", {{&P::jump_min_flight_s, S::Divide}, {&P::jump_impulse_g, S::Divide}}, &AutoPartsJump, false, true, true, false, false,
+     "jump", {{&P::jump_min_flight_s, S::Divide}, {&P::jump_impulse_g, S::Divide}}, &AutoPartsJump, false, true, true, false,
      static_cast<int>(T::LiftOff)},
     {T::Land, "Land", "Land", C::Legs,
      "A marker where a jump lands, on the first foot to touch, at its step (Land L / Land R).\n"
      "Separate: Land Heel L / Land Toe L...\n"
      "With Step ticked, it replaces the steps there.",
-     "land", {{&P::jump_min_flight_s, S::Divide}, {}}, &AutoPartsJump, false, true, true, false, false, static_cast<int>(T::Step),
+     "land", {{&P::jump_min_flight_s, S::Divide}, {}}, &AutoPartsJump, false, true, true, false, static_cast<int>(T::Step),
      static_cast<int>(T::Step)},  // review 10-9m: over its span too (a landing together: up to the other foot's step)
     // Story 10-9g: the gear jolt, Body, sideless; higher sensitivity = softer impacts count.
     {T::Jolt, "Jolt", "Jolt", C::Body,
@@ -319,25 +399,31 @@ constexpr AutoTypeInfo kTypeRows[] = {
      "a knee coming down, a sit or a fall, where the body's acceleration peaks above the\n"
      "sensitivity's threshold.\n"
      "Raise the sensitivity for softer steps, lower it for only the hard impacts.",
-     "jolt", {{&P::jolt_min_g, S::Divide}, {}}, &AutoPartsJolt, true, false, false, true},
+     "jolt", {{&P::jolt_min_g, S::Divide}, {}}, &AutoPartsJolt, true, false, false},
     // Story 10-9f: the Body's first type, sideless (a turn of the whole body has no foot).
-    // Higher sensitivity = a smaller turn counts (the sweep / f). Never raised by Detect.
+    // Higher sensitivity = a smaller turn counts (the sweep / f). Story 10-12e-3: Marker at Peak /
+    // Start / Start & Stop, Start & Stop by default (its Spin and Spin End markers before).
     {T::Spin, "Spin", "Spin", C::Body,
-     "A spin of the whole body (the hips turning about the vertical):\n"
-     "Spin where it starts turning, Spin End where it stops (45 deg or more).",
-     "spin", {{&P::spin_min_deg, S::Divide}, {}}, &AutoPartsSpin, true, false, false, true},
+     "A spin of the whole body (the hips turning about the vertical, 45 deg or more).\n"
+     "Start & Stop: Spin where it starts turning, Spin Stop where it stops (a sound of its own).\n"
+     "Start: Spin only; Peak: Spin where it turns fastest.",
+     "spin", {{&P::spin_min_deg, S::Divide}, {}}, &AutoPartsSpin, true, false, false, true, -1, -1, false, 0u, 1.0,
+     false, true, true},
     // Story 10-9e: higher sensitivity = longer toe contacts count as taps, and shorter toe
     // slides (a lower minimum length) as drags.
     {T::Tap, "Tap", "Tap", C::Legs,
      "A marker where the toes touch the ground lightly while the other foot carries the body\n"
      "(a toe contact under 150 ms, the heel up): Tap L / Tap R.\n"
      "With Step / Lift-off ticked, it replaces that foot's step / lift-off there.",
-     "tap", {{&P::tap_max_s, S::Times}, {}}, &AutoPartsFootBoth, false, false, false, true, false, static_cast<int>(T::Step),
+     "tap", {{&P::tap_max_s, S::Times}, {}}, &AutoPartsFootBoth, false, false, false, false, static_cast<int>(T::Step),
      static_cast<int>(T::LiftOff), true},
     {T::Drag, "Drag", "Drag", C::Legs,
      "A marker where the toes slide on the ground during a swing, the heel up\n"
-     "(a foot dragged behind, a crawl, a kneel): Drag L / Drag R.",
-     "drag", {{&P::drag_min_s, S::Divide}, {}}, &AutoPartsFootBoth, false, false, false, true},
+     "(a foot dragged behind, a crawl, a kneel): Drag L / Drag R. At the drag's start, or where\n"
+     "the toe slides fastest (Peak). Start & Stop: also Drag Stop L / R where it ends (a sound\n"
+     "of its own).",
+     "drag", {{&P::drag_min_s, S::Divide}, {}}, &AutoPartsFootBoth, false, false, false, true, -1, -1, false, 0u, 1.0,
+     false, true},
     // Story 10-9b: body contacts, segmented as the hands (higher sensitivity = a faster part
     // still counts as at rest); a fall: a slower descent counts. Sit and Fall are the body's
     // (sideless).
@@ -355,62 +441,76 @@ constexpr AutoTypeInfo kTypeRows[] = {
      "such as a fall on the back after a free fall.",
      "fall", {{&P::fall_min_speed, S::Divide}, {}}, &AutoPartsFall, true},
     // Story 10-9d: touches (hand_touch.h). Higher sensitivity = slower touches count and the reach
-    // grows. Clap: one event for both hands, on the faster one (shared_sides). Neither is raised by
-    // Detect (no_sens_raise): most clips hold no touch, a raise would make a swing's turn one.
+    // grows. Clap: one event for both hands, on the faster one (shared_sides).
     {T::Clap, "Clap", "Clap", C::Arms,
      "A marker where the two hands meet at speed and stop against each other,\n"
      "on the faster hand (Clap L / Clap R).",
-     "clap", {{&P::clap_min_speed, S::Divide}, {&P::clap_reach, S::Times}}, &AutoPartsClap, false, false, true, true,
+     "clap", {{&P::clap_min_speed, S::Divide}, {&P::clap_reach, S::Times}}, &AutoPartsClap, false, false, true,
      false, -1, -1, false, 0b01u},  // story 10-10a: the confidence probes the approach speed, not the reach
     {T::HandOnBody, "Hand on body", "Hand on body", C::Arms,
      "A marker where a hand lands at speed on the body (trunk, head or thigh) and stops there:\n"
      "Hand on body L / Hand on body R.",
      "hand_body", {{&P::body_min_speed, S::Divide}, {&P::body_reach, S::Times}}, &AutoPartsHandOnBody, false, false,
-     false, true, false, -1, -1, false, 0b01u},  // story 10-10a: the speed only, as Clap
+     false, false, -1, -1, false, 0b01u},  // story 10-10a: the speed only, as Clap
     // Story 10-9c: the whooshes; higher sensitivity = slower motions count (their speed / f).
     {T::Kick, "Kick", "Kick", C::Legs,
      "A marker where a foot whips through the air, raised off the ground (Kick L / Kick R),\n"
      "at its fastest, or where the motion starts (Start). Separate: on the part fastest\n"
-     "at the peak (Kick Heel L / Kick Toe L...).",
-     "kick", {{&P::kick_speed, S::Divide}, {}}, &AutoPartsKick, false, true, false, true, true},
+     "at the peak (Kick Heel L / Kick Toe L...). Start & Stop: also Kick Stop L... where the\n"
+     "motion ends (a sound of its own).",
+     "kick", {{&P::kick_speed, S::Divide}, {}}, &AutoPartsKick, false, true, false, true, -1, -1, false, 0u, 1.0, false,
+     true},
     {T::Swing, "Swing", "Swing", C::Arms,
-     "A marker where a hand whips through the air (Swing L / Swing R), at its fastest,\n"
-     "or where the motion starts (Start). A straight thrust is a Punch.",
-     "swing", {{&P::swing_speed, S::Divide}, {}}, &AutoPartsWhooshHand, false, false, false, true, true},
+     "A marker where a hand whips through the air (Swing L / Swing R): the arm's whoosh, with or\n"
+     "without a blow, at its fastest, or where the motion starts (Start). A blow's stop is a\n"
+     "Punch: tick both for the whoosh and the hit. The arm pulled back while the other hand\n"
+     "punches is no Swing. Start & Stop: also Swing Stop L / R where the motion ends (a sound\n"
+     "of its own).",
+     "swing", {{&P::swing_speed, S::Divide}, {}}, &AutoPartsWhooshHand, false, false, false, true, -1, -1, false, 0u,
+     1.0, false, true},
+    // Story 10-9o: any fist blow, straight (punch_speed) or arc (punch_arc_speed: 10-9n's
+    // Strike); higher sensitivity = slower blows count. With Arms Land ticked it replaces that
+    // hand's Arms Land at the same time (`replaces`: a blow landing with a jump hits, Jump
+    // Attack's sword). Swing stays (2026-10-24): the arm's whoosh and the blow's stop are two
+    // sounds, both kept when both are ticked.
     {T::Punch, "Punch", "Punch", C::Arms,
-     "A marker where a hand thrusts straight out from the shoulder (Punch L / Punch R),\n"
-     "at its fastest, or where the motion starts (Start).",
-     "punch", {{&P::punch_speed, S::Divide}, {}}, &AutoPartsWhooshHand, false, false, false, true, true, -1, -1,
-     false, 0u, 0.5},  // story 10-9h: half steps for the confidence (conf_scale)
+     "A marker where a hand's blow stops (Punch L / Punch R): a straight punch, a hook, an\n"
+     "uppercut, a hammer fist, hitting something or in the air. Stop: where the arm stops (full\n"
+     "extension, or the contact); Peak: at the hand's fastest (a whoosh); Start: where the\n"
+     "motion starts. L / R is the character's own side: seen from the front, its left hand is\n"
+     "on the screen's right. Fist or weapon: pick the sound with a Switch on the character\n"
+     "(e.g. its outfit or weapon). With Swing ticked too, the blow's whoosh is a Swing.",
+     "punch", {{&P::punch_speed, S::Divide}, {&P::punch_arc_speed, S::Divide}}, &AutoPartsWhooshHand, false, false,
+     false, true, static_cast<int>(T::ArmLand), -1, true, 0u,
+     0.5, true, false, false, true},  // stop_mark (10-12e-3: Marker at Stop / Peak / Start)
+     // conf_scale: half steps (a jab's 2.34 leg/s over punch_speed 2.0, the elbow blow's 5.1 over punch_arc_speed 5.0)
     // Story 10-9i: higher sensitivity = a smaller heel rise counts (heel_tap_min_rise / f).
     {T::HeelTap, "Heel Tap", "Heel Tap", C::Legs,
      "A marker where the heel drops back onto the floor while the ball of the foot stays down\n"
      "(the foot rolls onto its ball, then the heel comes down): Heel Tap L / Heel Tap R.\n"
      "With Step ticked, it replaces that foot's step there.",
-     "heel_tap", {{&P::heel_tap_min_rise, S::Divide}, {}}, &AutoPartsFootBoth, false, false, false, true, false,
+     "heel_tap", {{&P::heel_tap_min_rise, S::Divide}, {}}, &AutoPartsFootBoth, false, false, false, false,
      static_cast<int>(T::Step), -1, true, 0u, 0.5},  // conf_scale: Hip Hop's softest drops rise 0.017 over 0.013
     // Story 10-9k: the arms of a jump (auto_types_arm_jump.cpp); higher sensitivity = slower arms
     // count (their speed / f). With Swing ticked, each replaces the Swing of that hand within its
-    // run (one motion, one sound). Not raised by Detect (no_sens_raise): a clip with no jump has
-    // none, and a raise would turn an arm's sway at a step into one.
+    // run (one motion, one sound).
     {T::ArmJump, "Jump", "Arms Jump", C::Arms,
      "A marker where an arm is thrown up into a jump's take-off (Arms Jump L / Arms Jump R),\n"
      "at the hand's fastest. It follows the take-offs Legs > Jump finds (ticked or not).\n"
      "With Swing ticked, it replaces that hand's Swing there.",
-     "arm_jump", {{&P::arm_jump_speed, S::Divide}, {}}, &AutoPartsArmJump, false, false, false, true, false, -1,
+     "arm_jump", {{&P::arm_jump_speed, S::Divide}, {}}, &AutoPartsArmJump, false, false, false, false, -1,
      static_cast<int>(T::Swing), true, 0u, 0.5},  // conf_scale: Jump Attack's left arm 4.76 over 4.0
     {T::ArmLand, "Land", "Arms Land", C::Arms,
      "A marker where an arm comes down at a jump's landing, reaching for the floor or the knees\n"
      "(Arms Land L / Arms Land R), at the hand's fastest. It follows the landings Legs > Land\n"
      "finds (ticked or not). With Swing ticked, it replaces that hand's Swing there.",
-     "arm_land", {{&P::arm_land_speed, S::Divide}, {}}, &AutoPartsArmJump, false, false, false, true, false, -1,
+     "arm_land", {{&P::arm_land_speed, S::Divide}, {}}, &AutoPartsArmJump, false, false, false, false, -1,
      static_cast<int>(T::Swing), true, 0u, 0.5},  // conf_scale: the hand to the floor 3.7-3.9 over 3.0
     // Story 10-9l: a hand contact (Grab's) or a touch on the body (Hand on body's) whose fingers
     // stay extended (hand_slap.h). Higher sensitivity = the slower contacts and touches count, as
     // Grab's and Hand on body's (so a slap and the grab / touch it replaces line up). It replaces
     // that hand's Grab (`replaces`) and Hand on body (`replaces_in_span`: its span is its time) at
-    // the same contact. Never raised by Detect: most clips hold no slap, a raise would turn a
-    // slow resting hand into one.
+    // the same contact.
     {T::Slap, "Slap", "Slap", C::Arms,
      "A marker where a flat hand hits something (the floor, a wall, the body) and the fingers\n"
      "stay extended: Slap L / Slap R. A hand whose fingers close after the contact is a Grab.\n"
@@ -418,22 +518,44 @@ constexpr AutoTypeInfo kTypeRows[] = {
      "Needs finger bones that move in the clip (a knuckle and a fingertip per hand):\n"
      "without them, a slap cannot be told apart and the contacts stay Grabs.",
      "slap", {{&P::hand_contact_speed, S::Times}, {&P::body_min_speed, S::Divide}}, &AutoPartsSlap, false, false, false,
-     true, false, static_cast<int>(T::Grab), static_cast<int>(T::HandOnBody), true},
-    // Story 10-9n: an arc blow that stops (auto_types_strike.cpp); higher sensitivity = slower
-    // blows count (strike_speed / f). With Swing ticked it replaces that hand's Swing over its run
-    // (`replaces_in_span`), with Arms Land that hand's Arms Land at its peak (`replaces`: a blow
-    // landing with a jump hits, Jump Attack's sword). Never raised by Detect: most clips hold no
-    // blow, a raise would turn a running arm's reversal into one. conf_scale 0.25: the speed is
-    // not what sets a blow apart (its stop and its arc are), so its line sits close under the real
-    // ones: Jump Attack's right hand on the sword 5.42 leg/s over 5.0 (0.4 at quarter steps, 0.2
-    // at half steps), the uppercut 6.47.
-    {T::Strike, "Strike", "Strike", C::Arms,
-     "A marker where a hand's fast arc blow stops, at its fastest (Strike L / Strike R): a hammer\n"
-     "fist, a hook, an uppercut, a weapon blow. A straight thrust is a Punch, an arm swinging on\n"
-     "is a Swing. With Swing or Arms Land ticked, it replaces that hand's swing or landing arm\n"
-     "there. Fist or weapon: pick the sound with the character's Gear switch (Movement library).",
-     "strike", {{&P::strike_speed, S::Divide}, {}}, &AutoPartsWhooshHand, false, false, false, true, false,
-     static_cast<int>(T::ArmLand), static_cast<int>(T::Swing), true, 0u, 0.25},
+     false, static_cast<int>(T::Grab), static_cast<int>(T::HandOnBody), true},
+    // Story 10-12e: the body moves (auto_types_body_move.cpp), sideless; higher sensitivity = a
+    // smaller move counts (its minimum / f). Marker at Peak / Start / Start & Stop (`start_option`,
+    // `stop_option`), Start by default (their first kinds mark the start).
+    {T::Crouch, "Crouch", "Crouch", C::Body,
+     "A marker where the body crouches: the hips go down over the feet (a squat, a kneel, the\n"
+     "crouch before a jump, the absorbing on landing). Peak: at the fastest; Start: where it\n"
+     "starts; Start & Stop: also Crouch Stop where it ends (a sound of its own).",
+     "crouch", {{&P::crouch_min_drop, S::Divide}, {}}, &AutoPartsBodyMoveHips, true, false, false, true, -1, -1, false,
+     0u, 1.0, false, true},
+    {T::StandUp, "Stand Up", "Stand Up", C::Body,
+     "A marker where the body stands back up: the hips come up over the feet (out of a squat or a\n"
+     "kneel, the push of a jump, after a landing). Peak: at the fastest; Start: where it starts;\n"
+     "Start & Stop: also Stand Up Stop where it ends (a sound of its own).",
+     "stand_up", {{&P::stand_min_rise, S::Divide}, {}}, &AutoPartsBodyMoveHips, true, false, false, true, -1, -1,
+     false, 0u, 1.0, false, true},
+    {T::Bend, "Bend", "Bend", C::Body,
+     "A marker where the trunk folds forward (a bow, reaching down, a crouch that leans).\n"
+     "Peak: at the fastest; Start: where it starts;\n"
+     "Start & Stop: also Bend Stop where it ends (a sound of its own).",
+     "bend", {{&P::bend_min_deg, S::Divide}, {}}, &AutoPartsBodyMoveTrunk, true, false, false, true, -1, -1, false, 0u,
+     1.0, false, true},
+    {T::Rise, "Rise", "Rise", C::Body,
+     "A marker where the trunk straightens back up after a fold (standing up from a lean too).\n"
+     "Peak: at the fastest; Start: where it\n"
+     "starts; Start & Stop: also Rise Stop where it ends (a sound of its own).",
+     "rise", {{&P::rise_min_deg, S::Divide}, {}}, &AutoPartsBodyMoveTrunk, true, false, false, true, -1, -1, false, 0u,
+     1.0, false, true},
+    // Story 10-12e-2: the dash (auto_types_body_move.cpp), as the body moves: sideless, higher
+    // sensitivity = a smaller speed gain counts, Marker at Peak / Start / Start & Stop, Start by
+    // default; the hips and a foot part per side (the flights are read from the feet).
+    {T::Dash, "Dash", "Dash", C::Body,
+     "A marker where the body bursts into travel speed (a dash from standstill, a walk or\n"
+     "mid-run; not a jump's flight). Peak: at the fastest gain; Start: where it starts;\n"
+     "Start & Stop: also Dash Stop where it ends (the halt after a hard stop, else where its speed\n"
+     "levels off; a sound of its own).",
+     "dash", {{&P::dash_min_gain, S::Divide}, {}}, &AutoPartsBodyMoveHips, true, false, false, true, -1, -1, false, 0u,
+     1.0, false, true},
 };
 
 // ---- Strength levels (story 10-10b) ------------------------------------------------------------
@@ -480,9 +602,11 @@ constexpr AutoStrengthCuts kStrengthRows[] = {
     {T::HandOnBody, 2.0, 5.0},  // 2 events (1.5, 2.8): the clap's cuts (the same closing speed)
     {T::Kick, 9.0, 15.0},       // 2 events (10.5, 20, the dance clips): unmeasured beyond them
     {T::Swing, 7.4, 8.0},       // 10 on 6 clips: wp33 7.37, wp67 8.03 leg/s (the hand's peak speed)
-    // 9 on 4 clips (story 10-9h; the radial extending speed, not the hand's): the jabs 2.34-2.44
-    // Soft, the crosses 2.66-2.79 Medium, the wound-up punch 4.69 Hard.
-    {T::Punch, 2.6, 3.5},
+    // Story 10-9o: 17 on 9 clips, straight and arc blows (the hand's peak speed relative to the
+    // torso, no longer the radial speed): wp33 6.45, wp67 9.71 leg/s. The jabs (SimplePunch 3.8,
+    // ComboPunch 4.4-5.3) Soft, the crosses and the low punch (6.5-7.8) Medium, the hook, the
+    // hammer fist and the weapon blows (10.6-14.9) Hard; the Kyokushin punches 4.6-7.7.
+    {T::Punch, 6.5, 9.7},
     // 11 on 2 clips: wp33 0.259, wp67 0.308 leg/s (the heel's fastest descent); Hip Hop Dancing's
     // 9 from 0.12 (slow drops) to 0.34, Clap_Normal's seated heel pops 0.26 and 0.31.
     {T::HeelTap, 0.26, 0.31},
@@ -496,10 +620,19 @@ constexpr AutoStrengthCuts kStrengthRows[] = {
     // AirPunch's landing on the hands 2.97 and 8.21 leg/s; the hand's approach, as Grab): wp33 1.42,
     // wp67 2.61.
     {T::Slap, 1.4, 2.6},
-    // Story 10-9n: 6 on 5 clips (Jump Attack's right hand 5.42, the uppercut 6.47, the sword 8.03,
-    // the hook 10.6, the hammer fist 11.6, Lvl_TopDown 14.9 leg/s; the hand's peak speed): wp33
-    // 8.03, wp67 11.6 (11.5: the hammer fist on the high side; review: Fist Fight's left 7.88 snaps back, a Swing).
-    {T::Strike, 8.0, 11.5},
+    // Story 10-12e: the moves' peak rate, measured 2026-11-18 on the bench clips (default matrix,
+    // the clip-weighted 33rd and 67th percentiles, rounded). Crouch: 17 on 13 clips, 0.60
+    // (Kneel_1knee's slow kneel) to 3.7 leg/s (a landing), wp33 1.01, wp67 1.95; Stand Up: 16 on 12
+    // clips, 0.65 to 3.3 (a jump's push), wp33 1.25, wp67 1.78. Bend: 8 on 6 clips, 70-218 deg/s,
+    // wp33 105, wp67 190; Rise: 9 on 7 clips, 99-170 deg/s, wp33 106, wp67 131.
+    {T::Crouch, 1.0, 2.0},
+    {T::StandUp, 1.25, 1.8},
+    {T::Bend, 105.0, 190.0},
+    {T::Rise, 105.0, 130.0},
+    // Story 10-12e-2: the dash's speed gain within 0.6 s (leg/s, the gain that made it a dash),
+    // measured 2026-11-18 on the bench clips (default matrix): 10 on 8 clips, 1.02 (Dance_Armada)
+    // to 3.14 (Jump Away), wp33 1.20, wp67 1.98.
+    {T::Dash, 1.2, 2.0},
 };
 
 // ---- Kinds -------------------------------------------------------------------------------------
@@ -507,6 +640,27 @@ constexpr AutoStrengthCuts kStrengthRows[] = {
 // for steps); a separate toe block a shade lighter than its heel's.
 
 constexpr ScuffParts kNo = ScuffParts::Combined, kEach = ScuffParts::EachPart, kLong = ScuffParts::Longest;
+
+// Story 10-12e-3: a stop kind's colour, a shade lighter than its Start kind's: each channel 1/5 of
+// the way to white (Lighter), a toe part's stop 1/2 (Lightest), so a heel stop stays apart from
+// the toe start and the toe stop from both (tests/start_stop_test.cpp: their distance).
+constexpr uint32_t Toward(uint32_t rgb, uint32_t num, uint32_t den)
+{
+    uint32_t out = 0;
+    for (int sh = 0; sh <= 16; sh += 8) {
+        const uint32_t c = (rgb >> sh) & 0xFFu;
+        out |= (c + (255u - c) * num / den) << sh;
+    }
+    return out;
+}
+constexpr uint32_t Lighter(uint32_t rgb)
+{
+    return Toward(rgb, 1u, 5u);
+}
+constexpr uint32_t Lightest(uint32_t rgb)
+{
+    return Toward(rgb, 1u, 2u);
+}
 
 constexpr AutoKindInfo kKindRows[] = {
     // kind, word, type, marker, colours L/R, scuff mode, scuff heel, degrees, role key, sound key,
@@ -594,16 +748,20 @@ constexpr AutoKindInfo kKindRows[] = {
     // Story 10-9g: the gear jolt (one colour, no role key), strength in g.
     {K::Jolt, "jolt", T::Jolt, "Jolt", {0xC88C3C, 0xC88C3C}, kNo, false, false, "", K::Jolt,
      {{"impact", &AutoSourceJolt, &AutoMatchJolt}}, &AutoMissingJolt, &AutoLanesJolt, &AutoRolesJolt, "g"},
-    // Story 10-9f: a spin's start and its end (sideless: color[0]; the end a shade lighter).
+    // Story 10-9f: a spin's start and its end (sideless: color[0]; the end a shade lighter). Story
+    // 10-12e-3: the start kind marks the start (`at_start`), the end is its stop kind (`at_stop`,
+    // its word kept, its marker "Spin Stop": a block saved as "Spin End" keeps its own name).
     {K::Spin, "spin", T::Spin, "Spin", {0xB45FDD, 0xB45FDD}, kNo, false, true, "", K::Spin,
-     {{"hip turn", &AutoSourceSpin, &AutoMatchSpin}}, &AutoMissingSpin, &AutoLanesSpin, &AutoRolesSpin},
-    {K::SpinEnd, "spin_end", T::Spin, "Spin End", {0xD29FEE, 0xD29FEE}, kNo, false, true, "", K::SpinEnd,
-     {{"hip turn", &AutoSourceSpin, &AutoMatchSpinEnd}}, &AutoMissingSpin, &AutoLanesSpin, &AutoRolesSpin},
+     {{"hip turn", &AutoSourceSpin, &AutoMatchSpin}}, &AutoMissingSpin, &AutoLanesSpin, &AutoRolesSpin, nullptr, true},
+    {K::SpinEnd, "spin_end", T::Spin, "Spin Stop", {0xD29FEE, 0xD29FEE}, kNo, false, true, "", K::SpinEnd,
+     {{"hip turn", &AutoSourceSpin, &AutoMatchSpinEnd}}, &AutoMissingSpin, &AutoLanesSpin, &AutoRolesSpin, nullptr,
+     false, true},
     // Story 10-9e: tap and drag, on the toe (the ball or the tip).
     {K::Tap, "tap", T::Tap, "Tap", {0x78B4F0, 0xF0B478}, kNo, false, false, "toe", K::Tap,
      {{"contact", &AutoSourceTap, &AutoMatchTap}}, &AutoMissingHeelOrToe, &AutoLanesToe, &AutoRolesFoot},
     {K::Drag, "drag", T::Drag, "Drag", {0x8C96B4, 0xB4968C}, kNo, false, false, "toe", K::Drag,
-     {{"drag", &AutoSourceDrag, &AutoMatchDrag}}, &AutoMissingHeelOrToe, &AutoLanesDrag, &AutoRolesFoot},
+     {{"drag", &AutoSourceDrag, &AutoMatchDrag}}, &AutoMissingHeelOrToe, &AutoLanesDrag, &AutoRolesFoot, nullptr,
+     true},  // story 10-12e-3: marks the drag's start (Start, its default)
     // Story 10-9b: body contacts.
     {K::Knee, "knee", T::Knee, "Knee", {0x7F7FB4, 0xB47F7F}, kNo, false, false, "knee", K::Knee,
      {{"contact", &AutoSourceBody, &AutoMatchKnee}}, &AutoMissingKnee, &AutoLanesKnee, &AutoRolesKnee},
@@ -640,16 +798,16 @@ constexpr AutoKindInfo kKindRows[] = {
      {{"start", &AutoSourceWhooshStart, &AutoMatchKickToe}}, &AutoMissingKickToe, &AutoLanesKick, &AutoRolesKick,
      nullptr, true},
     {K::Swing, "swing", T::Swing, "Swing", {0x3CA0DD, 0xDD3CA0}, kNo, false, false, "hand", K::Swing,
-     {{"speed peak", &AutoSourceWhoosh, &AutoMatchSwing}}, &AutoMissingWhooshHand, &AutoLanesSwing,
+     {{"speed peak", &AutoSourceSwing, &AutoMatchSwing}}, &AutoMissingWhooshHand, &AutoLanesSwing,
      &AutoRolesWhooshHand},
     {K::SwingStart, "swing_start", T::Swing, "Swing", {0x3CA0DD, 0xDD3CA0}, kNo, false, false, "hand", K::Swing,
-     {{"start", &AutoSourceWhooshStart, &AutoMatchSwing}}, &AutoMissingWhooshHand, &AutoLanesSwing,
+     {{"start", &AutoSourceSwingStart, &AutoMatchSwing}}, &AutoMissingWhooshHand, &AutoLanesSwing,
      &AutoRolesWhooshHand, nullptr, true},
     {K::Punch, "punch", T::Punch, "Punch", {0xDD503C, 0x3CDD8C}, kNo, false, false, "hand", K::Punch,
-     {{"speed peak", &AutoSourceWhoosh, &AutoMatchPunch}}, &AutoMissingWhooshHand, &AutoLanesPunch,
+     {{"blow", &AutoSourcePunchStop, &AutoMatchPunch}}, &AutoMissingWhooshHand, &AutoLanesPunchBlow,
      &AutoRolesWhooshHand},
     {K::PunchStart, "punch_start", T::Punch, "Punch", {0xDD503C, 0x3CDD8C}, kNo, false, false, "hand", K::Punch,
-     {{"start", &AutoSourceWhooshStart, &AutoMatchPunch}}, &AutoMissingWhooshHand, &AutoLanesPunch,
+     {{"start", &AutoSourcePunchStart, &AutoMatchPunch}}, &AutoMissingWhooshHand, &AutoLanesPunchBlow,
      &AutoRolesWhooshHand, nullptr, true},
     // Story 10-9i: the heel tap, on the heel (dark blue / brown: away from Scuff's teal / sand, 10-9j).
     {K::HeelTap, "heel_tap", T::HeelTap, "Heel Tap", {0x1E5A8C, 0x8C5A1E}, kNo, false, false, "heel", K::HeelTap,
@@ -707,10 +865,135 @@ constexpr AutoKindInfo kKindRows[] = {
     {K::Slap, "slap", T::Slap, "Slap", {0x46B4DC, 0xDC7846}, kNo, false, false, "hand", K::Slap,
      {{"contact", &AutoSourceSlapContact, &AutoMatchSlapContact}, {"on body", &AutoSourceSlapBody, &AutoMatchSlapBody}},
      &AutoMissingSlap, &AutoLanesSlap, &AutoRolesSlap},
-    // Story 10-9n: the strike, on the hand (a violet / gold, away from Punch's red / green).
-    {K::Strike, "strike", T::Strike, "Strike", {0x6E46DC, 0xDCB446}, kNo, false, false, "hand", K::Strike,
-     {{"arc blow", &AutoSourceStrike, &AutoMatchSwing}}, &AutoMissingWhooshHand, &AutoLanesStrike,
+    // Story 10-9o: the punch at the hand's fastest (Peak; Punch marks the stop), a mode of its own.
+    {K::PunchPeak, "punch_peak", T::Punch, "Punch", {0xDD503C, 0x3CDD8C}, kNo, false, false, "hand", K::Punch,
+     {{"blow", &AutoSourcePunchPeak, &AutoMatchPunch}}, &AutoMissingWhooshHand, &AutoLanesPunchBlow,
      &AutoRolesWhooshHand},
+    // Story 10-12e: the body moves (sideless: color[0]): each type's start kind (its default,
+    // `at_start`), its Peak twin (the start kind's sound key) and its stop kind (`at_stop`, a
+    // shade lighter, its own sound key). Strength: leg/s (Crouch / Stand Up), deg/s (Bend / Rise).
+    {K::Crouch, "crouch", T::Crouch, "Crouch", {0x8C6E3C, 0x8C6E3C}, kNo, false, false, "", K::Crouch,
+     {{"hips move", &AutoSourceBodyMoveStart, &AutoMatchCrouch}}, &AutoMissingBodyMoveHips, &AutoLanesCrouch,
+     &AutoRolesBodyMoveHips, nullptr, true},
+    {K::CrouchPeak, "crouch_peak", T::Crouch, "Crouch", {0x8C6E3C, 0x8C6E3C}, kNo, false, false, "", K::Crouch,
+     {{"hips move", &AutoSourceBodyMovePeak, &AutoMatchCrouch}}, &AutoMissingBodyMoveHips, &AutoLanesCrouch,
+     &AutoRolesBodyMoveHips},
+    {K::CrouchStop, "crouch_stop", T::Crouch, "Crouch Stop", {0xB49B6E, 0xB49B6E}, kNo, false, false, "", K::CrouchStop,
+     {{"hips move", &AutoSourceBodyMoveStop, &AutoMatchCrouch}}, &AutoMissingBodyMoveHips, &AutoLanesCrouch,
+     &AutoRolesBodyMoveHips, nullptr, false, true},
+    {K::StandUp, "stand_up", T::StandUp, "Stand Up", {0x3C8C6E, 0x3C8C6E}, kNo, false, false, "", K::StandUp,
+     {{"hips move", &AutoSourceBodyMoveStart, &AutoMatchStandUp}}, &AutoMissingBodyMoveHips, &AutoLanesStandUp,
+     &AutoRolesBodyMoveHips, nullptr, true},
+    {K::StandUpPeak, "stand_up_peak", T::StandUp, "Stand Up", {0x3C8C6E, 0x3C8C6E}, kNo, false, false, "", K::StandUp,
+     {{"hips move", &AutoSourceBodyMovePeak, &AutoMatchStandUp}}, &AutoMissingBodyMoveHips, &AutoLanesStandUp,
+     &AutoRolesBodyMoveHips},
+    {K::StandUpStop, "stand_up_stop", T::StandUp, "Stand Up Stop", {0x6EB49B, 0x6EB49B}, kNo, false, false, "",
+     K::StandUpStop,
+     {{"hips move", &AutoSourceBodyMoveStop, &AutoMatchStandUp}}, &AutoMissingBodyMoveHips, &AutoLanesStandUp,
+     &AutoRolesBodyMoveHips, nullptr, false, true},
+    {K::Bend, "bend", T::Bend, "Bend", {0x6E3C8C, 0x6E3C8C}, kNo, false, false, "", K::Bend,
+     {{"trunk fold", &AutoSourceBodyMoveStart, &AutoMatchBend}}, &AutoMissingBodyMoveTrunk, &AutoLanesBend,
+     &AutoRolesBodyMoveTrunk, "deg/s", true},
+    {K::BendPeak, "bend_peak", T::Bend, "Bend", {0x6E3C8C, 0x6E3C8C}, kNo, false, false, "", K::Bend,
+     {{"trunk fold", &AutoSourceBodyMovePeak, &AutoMatchBend}}, &AutoMissingBodyMoveTrunk, &AutoLanesBend,
+     &AutoRolesBodyMoveTrunk, "deg/s"},
+    {K::BendStop, "bend_stop", T::Bend, "Bend Stop", {0x9B6EB4, 0x9B6EB4}, kNo, false, false, "", K::BendStop,
+     {{"trunk fold", &AutoSourceBodyMoveStop, &AutoMatchBend}}, &AutoMissingBodyMoveTrunk, &AutoLanesBend,
+     &AutoRolesBodyMoveTrunk, "deg/s", false, true},
+    {K::Rise, "rise", T::Rise, "Rise", {0x3C6E8C, 0x3C6E8C}, kNo, false, false, "", K::Rise,
+     {{"trunk fold", &AutoSourceBodyMoveStart, &AutoMatchRise}}, &AutoMissingBodyMoveTrunk, &AutoLanesRise,
+     &AutoRolesBodyMoveTrunk, "deg/s", true},
+    {K::RisePeak, "rise_peak", T::Rise, "Rise", {0x3C6E8C, 0x3C6E8C}, kNo, false, false, "", K::Rise,
+     {{"trunk fold", &AutoSourceBodyMovePeak, &AutoMatchRise}}, &AutoMissingBodyMoveTrunk, &AutoLanesRise,
+     &AutoRolesBodyMoveTrunk, "deg/s"},
+    {K::RiseStop, "rise_stop", T::Rise, "Rise Stop", {0x6E9BB4, 0x6E9BB4}, kNo, false, false, "", K::RiseStop,
+     {{"trunk fold", &AutoSourceBodyMoveStop, &AutoMatchRise}}, &AutoMissingBodyMoveTrunk, &AutoLanesRise,
+     &AutoRolesBodyMoveTrunk, "deg/s", false, true},
+    // Story 10-12e-2: the dash, as the body moves (start, Peak twin, stop; strength leg/s).
+    {K::Dash, "dash", T::Dash, "Dash", {0xC8783C, 0xC8783C}, kNo, false, false, "", K::Dash,
+     {{"travel burst", &AutoSourceDashStart, &AutoMatchDash}}, &AutoMissingBodyMoveHips, &AutoLanesDash,
+     &AutoRolesBodyMoveHips, nullptr, true},
+    {K::DashPeak, "dash_peak", T::Dash, "Dash", {0xC8783C, 0xC8783C}, kNo, false, false, "", K::Dash,
+     {{"travel burst", &AutoSourceDashPeak, &AutoMatchDash}}, &AutoMissingBodyMoveHips, &AutoLanesDash,
+     &AutoRolesBodyMoveHips},
+    {K::DashStop, "dash_stop", T::Dash, "Dash Stop", {0xE0A77A, 0xE0A77A}, kNo, false, false, "", K::DashStop,
+     {{"travel burst", &AutoSourceDashStop, &AutoMatchDash}}, &AutoMissingBodyMoveHips, &AutoLanesDash,
+     &AutoRolesBodyMoveHips, nullptr, false, true},
+    // Story 10-12e-3: Start & Stop on the motions that are no impact: per Start kind a stop kind
+    // (`at_stop`), in the order of the type's Start kinds: "<its marker> Stop", a shade lighter, a
+    // sound key of its own (two stop kinds of one marker share it, as their Start kinds do), its
+    // events the Start kind's re-timed at their end (AutoEventsAtEnd).
+    {K::SlideStop, "slide_stop", T::Slide, "Slide Stop", {Lighter(0x5FDD5F), Lighter(0xDD5FDD)}, kNo, false, false, "",
+     K::SlideStop, {{"slide", &AutoSourceFootStop, &AutoMatchSlide}},
+     &AutoMissingFootAny, &AutoLanesFootSlide, &AutoRolesFoot, nullptr, false, true},
+    {K::SlideHeelStop, "slide_heel_stop", T::Slide, "Slide Heel Stop", {Lighter(0x5FDD5F), Lighter(0xDD5FDD)},
+     kEach, true, false, "heel",
+     K::SlideHeelStop, {{"slide", &AutoSourceFootPartsStop, &AutoMatchSlideHeel}},
+     &AutoMissingHeel, &AutoLanesSlideHeel, &AutoRolesFoot, nullptr, false, true},
+    {K::SlideToeStop, "slide_toe_stop", T::Slide, "Slide Toe Stop", {Lightest(0x9FEE9F), Lightest(0xEE9FEE)},
+     kEach, false, false, "toe",
+     K::SlideToeStop, {{"slide", &AutoSourceFootPartsStop, &AutoMatchSlideToe}},
+     &AutoMissingToe, &AutoLanesSlideToe, &AutoRolesFoot, nullptr, false, true},
+    {K::SlideHeelLongestStop, "slide_heel_longest_stop", T::Slide, "Slide Heel Stop", {Lighter(0x5FDD5F), Lighter(0xDD5FDD)},
+     kLong, true, false, "heel",
+     K::SlideHeelStop, {{"slide", &AutoSourceFootStop, &AutoMatchSlideHeelLongest}},
+     &AutoMissingHeel, &AutoLanesSlideHeel, &AutoRolesFoot, nullptr, false, true},
+    {K::SlideToeLongestStop, "slide_toe_longest_stop", T::Slide, "Slide Toe Stop", {Lightest(0x9FEE9F), Lightest(0xEE9FEE)},
+     kLong, false, false, "toe",
+     K::SlideToeStop, {{"slide", &AutoSourceFootStop, &AutoMatchSlideToeLongest}},
+     &AutoMissingToe, &AutoLanesSlideToe, &AutoRolesFoot, nullptr, false, true},
+    {K::PivotStop, "pivot_stop", T::Pivot, "Pivot Stop", {Lighter(0x9E5FDD), Lighter(0xDD5F9E)}, kNo, false, true, "",
+     K::PivotStop, {{"pivot", &AutoSourceFootStop, &AutoMatchPivot}},
+     &AutoMissingHeelOrToe, &AutoLanesPivot, &AutoRolesFoot, nullptr, false, true},
+    {K::PivotHeelStop, "pivot_heel_stop", T::Pivot, "Pivot Heel Stop", {Lighter(0x9E5FDD), Lighter(0xDD5F9E)},
+     kEach, true, true, "heel",
+     K::PivotHeelStop, {{"pivot", &AutoSourceFootPartsStop, &AutoMatchPivotHeel}},
+     &AutoMissingHeelOrToe, &AutoLanesPivot, &AutoRolesFoot, nullptr, false, true},
+    {K::PivotToeStop, "pivot_toe_stop", T::Pivot, "Pivot Toe Stop", {Lightest(0xC49FEE), Lightest(0xEE9FC4)},
+     kEach, false, true, "toe",
+     K::PivotToeStop, {{"pivot", &AutoSourceFootPartsStop, &AutoMatchPivotToe}},
+     &AutoMissingHeelOrToe, &AutoLanesPivot, &AutoRolesFoot, nullptr, false, true},
+    {K::PivotHeelLongestStop, "pivot_heel_longest_stop", T::Pivot, "Pivot Heel Stop", {Lighter(0x9E5FDD), Lighter(0xDD5F9E)},
+     kLong, true, true, "heel",
+     K::PivotHeelStop, {{"pivot", &AutoSourceFootStop, &AutoMatchPivotHeelLongest}},
+     &AutoMissingHeelOrToe, &AutoLanesPivot, &AutoRolesFoot, nullptr, false, true},
+    {K::PivotToeLongestStop, "pivot_toe_longest_stop", T::Pivot, "Pivot Toe Stop", {Lightest(0xC49FEE), Lightest(0xEE9FC4)},
+     kLong, false, true, "toe",
+     K::PivotToeStop, {{"pivot", &AutoSourceFootStop, &AutoMatchPivotToeLongest}},
+     &AutoMissingHeelOrToe, &AutoLanesPivot, &AutoRolesFoot, nullptr, false, true},
+    {K::HandPivotStop, "hand_pivot_stop", T::HandPivot, "Hand Pivot Stop", {Lighter(0xA8DD3C), Lighter(0xB4643C)},
+     kNo, false, true, "hand",
+     K::HandPivotStop, {{"pivot", &AutoSourceHandStop, &AutoMatchHandPivot}},
+     &AutoMissingHand, &AutoLanesHandPivot, &AutoRolesHand, nullptr, false, true},
+    {K::HandPivotAnyStop, "hand_pivot_any_stop", T::HandPivot, "Hand Pivot Stop", {Lighter(0xA8DD3C), Lighter(0xB4643C)},
+     kNo, false, true, "hand",
+     K::HandPivotStop, {{"pivot", &AutoSourceHandAnyStop, &AutoMatchHandPivot}},
+     &AutoMissingHand, &AutoLanesHandPivot, &AutoRolesHand, nullptr, false, true},
+    {K::KickStop, "kick_stop", T::Kick, "Kick Stop", {Lighter(0x7850DD), Lighter(0xDD7850)}, kNo, false, false, "",
+     K::KickStop, {{"end", &AutoSourceWhooshStop, &AutoMatchKick}},
+     &AutoMissingKick, &AutoLanesKick, &AutoRolesKick, nullptr, false, true},
+    {K::KickHeelStop, "kick_heel_stop", T::Kick, "Kick Heel Stop", {Lighter(0x7850DD), Lighter(0xDD7850)},
+     kNo, false, false, "heel",
+     K::KickHeelStop, {{"end", &AutoSourceWhooshStop, &AutoMatchKickHeel}},
+     &AutoMissingKickHeel, &AutoLanesKick, &AutoRolesKick, nullptr, false, true},
+    {K::KickToeStop, "kick_toe_stop", T::Kick, "Kick Toe Stop", {Lightest(0xA896EE), Lightest(0xEEA896)},
+     kNo, false, false, "toe",
+     K::KickToeStop, {{"end", &AutoSourceWhooshStop, &AutoMatchKickToe}},
+     &AutoMissingKickToe, &AutoLanesKick, &AutoRolesKick, nullptr, false, true},
+    {K::SwingStop, "swing_stop", T::Swing, "Swing Stop", {Lighter(0x3CA0DD), Lighter(0xDD3CA0)},
+     kNo, false, false, "hand",
+     K::SwingStop, {{"end", &AutoSourceSwingStop, &AutoMatchSwing}},
+     &AutoMissingWhooshHand, &AutoLanesSwing, &AutoRolesWhooshHand, nullptr, false, true},
+    // Story 10-12e-3: Drag's Peak twin (the toe's fastest slide in the run; Drag marks the start)
+    // and its stop kind.
+    {K::DragPeak, "drag_peak", T::Drag, "Drag", {0x8C96B4, 0xB4968C}, kNo, false, false, "toe", K::Drag,
+     {{"drag", &AutoSourceDragPeak, &AutoMatchDrag}}, &AutoMissingHeelOrToe, &AutoLanesDrag, &AutoRolesFoot},
+    {K::DragStop, "drag_stop", T::Drag, "Drag Stop", {Lighter(0x8C96B4), Lighter(0xB4968C)}, kNo, false, false, "toe",
+     K::DragStop, {{"drag", &AutoSourceDragStop, &AutoMatchDrag}},
+     &AutoMissingHeelOrToe, &AutoLanesDrag, &AutoRolesFoot, nullptr, false, true},
+    // Story 10-12e-3: Spin's Peak twin, where the hips turn fastest (Spin marks the start).
+    {K::SpinPeak, "spin_peak", T::Spin, "Spin", {0xB45FDD, 0xB45FDD}, kNo, false, true, "", K::Spin,
+     {{"hip turn", &AutoSourceSpinPeak, &AutoMatchSpin}}, &AutoMissingSpin, &AutoLanesSpin, &AutoRolesSpin},
 };
 
 // One row per enum value, in enum order.
@@ -781,7 +1064,7 @@ constexpr bool TwinWords(const char* a, const char* b)
 constexpr const AutoKindInfo* NthOfFlavour(AutoType t, bool at_start, int n)
 {
     for (const AutoKindInfo& r : kKindRows)
-        if (r.type == t && r.at_start == at_start && n-- == 0) return &r;
+        if (r.type == t && !r.at_stop && r.at_start == at_start && n-- == 0) return &r;  // 10-12e: no stop kind
     return nullptr;
 }
 constexpr bool StartTwinsPaired()
@@ -792,6 +1075,13 @@ constexpr bool StartTwinsPaired()
             const AutoKindInfo* a = NthOfFlavour(t.type, false, n);
             const AutoKindInfo* b = NthOfFlavour(t.type, true, n);
             if (!a && !b) break;
+            // Story 10-9o: Punch's Peak kind, a mode beside its Stop kind, has no Start twin of its
+            // own (StartTwin gives it the first's): one word the first's plus "_peak", the same
+            // marker and sound key.
+            const AutoKindInfo* f = NthOfFlavour(t.type, false, 0);
+            if (a && !b && n > 0 && TwinWords(f->word, a->word) && SameText(f->marker, a->marker) &&
+                f->sound_key == a->sound_key && t.type == AutoType::Punch)
+                continue;
             if (!a || !b || !TwinWords(a->word, b->word) || !SameText(a->marker, b->marker) ||
                 a->sound_key != b->sound_key || a->scuff != b->scuff || a->scuff_heel != b->scuff_heel)
                 return false;
@@ -800,13 +1090,84 @@ constexpr bool StartTwinsPaired()
     return true;
 }
 static_assert(StartTwinsPaired(), "a start_option type's Peak and Start kinds pair in the same order");
+// Story 10-12e: a stop kind (`at_stop`) belongs to a `start_option` and `stop_option` type, is never
+// `at_start`, names its own sound key and its marker "<the type's start marker> Stop"; a
+// `stop_option` type has one stop kind per Start kind, in their order. Story 10-12e-3: Start is no
+// longer its default (kick, swing: Peak); two stop kinds of one marker may share a sound key (a
+// stop kind of the same type and marker that names itself), as their Start kinds do; only a
+// `stop_option` type has `stop_default`; only a `start_option` type without stops has `stop_mark`
+// (Punch).
+constexpr bool StopMarker(const char* start, const char* stop)
+{
+    for (; *start && *start == *stop; ++start, ++stop) {}
+    return *start == '\0' && SameText(stop, " Stop");
+}
+constexpr const AutoKindInfo* NthStop(AutoType t, int n)
+{
+    for (const AutoKindInfo& r : kKindRows)
+        if (r.type == t && r.at_stop && n-- == 0) return &r;
+    return nullptr;
+}
+constexpr bool StopKindsValid()
+{
+    for (const AutoKindInfo& r : kKindRows) {
+        if (!r.at_stop) continue;
+        const AutoTypeInfo& t = kTypeRows[static_cast<int>(r.type)];
+        if (!t.start_option || !t.stop_option || r.at_start) return false;
+        const AutoKindInfo& k = kKindRows[static_cast<int>(r.sound_key)];
+        if (!k.at_stop || k.type != r.type || k.sound_key != k.kind || !SameText(k.marker, r.marker)) return false;
+    }
+    for (const AutoTypeInfo& t : kTypeRows) {
+        if ((t.stop_default && !t.stop_option) || (t.stop_mark && (!t.start_option || t.stop_option))) return false;
+        if (!t.stop_option) continue;
+        if (!t.start_option || !NthOfFlavour(t.type, true, 0)) return false;
+        for (int n = 0;; ++n) {
+            const AutoKindInfo* a = NthOfFlavour(t.type, true, n);
+            const AutoKindInfo* b = NthStop(t.type, n);
+            if (!a && !b) break;
+            if (!a || !b || !StopMarker(a->marker, b->marker)) return false;
+        }
+    }
+    return true;
+}
+static_assert(StopKindsValid(), "stop kinds: of a stop_option type, one per Start kind, own sound key, marker + \" Stop\"");
 
 int RowIndex(int i, int count)
 {
     return (i >= 0 && i < count) ? i : 0;
 }
 
+// Story 10-12e-3: the n-th Start kind of a type (non-stop, `at_start`), or null.
+const AutoKindInfo* NthStart(AutoType t, int n)
+{
+    return NthOfFlavour(t, true, n);
+}
+
 }  // namespace
+
+AutoKind AutoStopKindOf(AutoKind start)
+{
+    const AutoKindInfo& r = AutoKindRow(start);
+    if (r.kind != start || r.at_stop || !r.at_start || !AutoTypeRow(r.type).stop_option) return start;
+    for (int n = 0; const AutoKindInfo* k = NthStart(r.type, n); ++n)
+        if (k->kind == start) {
+            const AutoKindInfo* stop = NthStop(r.type, n);
+            return stop ? stop->kind : start;
+        }
+    return start;
+}
+
+AutoKind AutoStartKindOfStop(AutoKind stop)
+{
+    const AutoKindInfo& r = AutoKindRow(stop);
+    if (r.kind != stop || !r.at_stop) return stop;
+    for (int n = 0; const AutoKindInfo* k = NthStop(r.type, n); ++n)
+        if (k->kind == stop) {
+            const AutoKindInfo* start = NthStart(r.type, n);
+            return start ? start->kind : stop;
+        }
+    return stop;
+}
 
 const AutoCategoryInfo& AutoCategoryRow(AutoCategory c)
 {
@@ -886,6 +1247,30 @@ std::vector<double> AutoLaneWindow(const std::vector<double>& v, size_t first, s
     std::vector<double> out(n, 0.0);
     for (size_t i = 0; i < n && first + i < v.size(); ++i) out[i] = absval ? std::fabs(v[first + i]) : v[first + i];
     return out;
+}
+
+std::vector<PhysicsEvent> AutoEventsAtEnd(std::vector<PhysicsEvent> ev, const PhysicsAnalysis& a)
+{
+    if (!(a.rate_hz > 0.0)) return ev;
+    const bool   loop = a.looping && a.window_samples > 1;
+    const double T = loop ? static_cast<double>(a.window_samples - 1) / a.rate_hz : 0.0;
+    const double last = a.samples > 0 ? static_cast<double>(a.samples - 1) / a.rate_hz : 0.0;
+    for (PhysicsEvent& e : ev) {
+        double t = std::max(e.end_s, e.time_s);
+        if (!loop) t = std::min(t, std::max(last, e.time_s));  // a motion the clip's end cuts: its last sample
+        e.time_s = t;
+        e.end_s = std::max(e.end_s, t);
+        // Past the seam: the whole event one cycle back (start <= time <= end on one cycle).
+        while (loop && e.time_s >= T - 1e-9) {
+            e.time_s -= T;
+            e.start_s -= T;
+            e.end_s -= T;
+        }
+        if (loop && e.time_s < 0.0) e.time_s = 0.0;
+    }
+    std::stable_sort(ev.begin(), ev.end(),
+                     [](const PhysicsEvent& x, const PhysicsEvent& y) { return x.time_s < y.time_s; });
+    return ev;
 }
 
 void AutoPartLane(const AutoLaneArgs& args, std::vector<AutoLane>& out, const PartTrack& pt, const char* name,

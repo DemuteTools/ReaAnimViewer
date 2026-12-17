@@ -45,6 +45,7 @@ AutoKind PartSplitKindOf(AutoType t, bool heel_part, bool at_start = false)
 {
     for (AutoKind k : AutoKindsOf(t)) {
         const std::string key = AutoKindRow(k).role_key;
+        if (AutoKindRow(k).at_stop) continue;  // story 10-12e-3: Kick's stop kinds
         if (AutoTypeRow(t).start_option && AutoKindRow(k).at_start != at_start) continue;
         if (heel_part ? key == "heel" : key.empty()) return k;
     }
@@ -55,19 +56,35 @@ AutoKind PartSplitKindOf(AutoType t, bool heel_part, bool at_start = false)
 // Peak kind); the kind itself when it is of that flavour, or of a type with no Peak / Start. Story
 // 10-9j: the twins pair by position: the n-th kind of the type with `at_start` and the n-th without
 // (enum order; auto_types.cpp appends a type's twins in the order of the kinds they pair with).
+// Story 10-12e: a `stop_option` type's stop kinds (`at_stop`) are no flavour: their own twin.
 AutoKind StartTwin(AutoKind k, bool at_start)
 {
     const AutoType t = AutoTypeOfKind(k);
-    if (!InRangeType(t) || !AutoTypeRow(t).start_option || AutoKindRow(k).at_start == at_start) return k;
-    const std::vector<AutoKind> kinds = AutoKindsOf(t);
-    int                         pos = 0;
+    if (!InRangeType(t) || !AutoTypeRow(t).start_option || AutoKindRow(k).at_stop || AutoKindRow(k).at_start == at_start)
+        return k;
+    std::vector<AutoKind> kinds;
+    for (AutoKind o : AutoKindsOf(t))
+        if (!AutoKindRow(o).at_stop) kinds.push_back(o);
+    int pos = 0;
     for (AutoKind o : kinds) {
         if (o == k) break;
         if (AutoKindRow(o).at_start == AutoKindRow(k).at_start) ++pos;
     }
     for (AutoKind o : kinds)
         if (AutoKindRow(o).at_start == at_start && pos-- == 0) return o;
+    // Story 10-9o: a kind with no twin at its place (Punch's Peak, a mode of its own beside the
+    // Stop kind): the type's first kind of that flavour.
+    for (AutoKind o : kinds)
+        if (AutoKindRow(o).at_start == at_start) return o;
     return k;
+}
+
+// Story 10-12e: whether a ticked type makes its stop kinds (Start & Stop: a `stop_option` type at
+// its Start with with_stop).
+bool StopOn(AutoType t, const AutoSettings& s)
+{
+    const int ti = static_cast<int>(t);
+    return InRangeType(t) && AutoTypeRow(t).stop_option && s.at_start[ti] && s.with_stop[ti];
 }
 
 // Story 10-9j: the kind as the type's default flavour (its kinds before Peak / Start: kick's
@@ -85,7 +102,7 @@ std::vector<AutoKind> ModeKindsOf(AutoType t, const AutoSettings& s)
     if (InRangeType(t) && AutoTypeRow(t).part_split) {
         std::vector<AutoKind> out;
         for (AutoKind k : AutoKindsOf(t))
-            if (PartSplitKind(k) == s.separate_parts[static_cast<int>(t)]) out.push_back(k);
+            if (!AutoKindRow(k).at_stop && PartSplitKind(k) == s.separate_parts[static_cast<int>(t)]) out.push_back(k);
         return out;
     }
     switch (t) {
@@ -106,9 +123,15 @@ std::vector<AutoKind> ModeKindsOf(AutoType t, const AutoSettings& s)
         }
         return {AutoKind::Pivot};
     case AutoType::HandPivot: return {s.hand_pivot_any ? AutoKind::HandPivotAny : AutoKind::HandPivot};
+    // Story 10-9o: Stop (punch) or Peak (punch_peak); Start is the twin of either (KindsOf).
+    case AutoType::Punch: return {s.punch_peak ? AutoKind::PunchPeak : AutoKind::Punch};
     default: break;
     }
-    return AutoKindsOf(t);
+    // Story 10-12e: the stop kinds come with Start & Stop only (KindsOf).
+    std::vector<AutoKind> out;
+    for (AutoKind k : AutoKindsOf(t))
+        if (!AutoKindRow(k).at_stop) out.push_back(k);
+    return out;
 }
 
 // The kinds a ticked type makes, in block order: its mode's (ModeKindsOf), each as its twin of the
@@ -121,6 +144,15 @@ std::vector<AutoKind> KindsOf(AutoType t, const AutoSettings& s)
     for (AutoKind k : kinds) {
         const AutoKind w = StartTwin(k, s.at_start[static_cast<int>(t)]);
         if (std::find(out.begin(), out.end(), w) == out.end()) out.push_back(w);
+    }
+    // Story 10-12e: Start & Stop adds the stop kinds, after the start ones. Story 10-12e-3: the stop
+    // kind of each Start kind made (a mode's: Slide Heel Stop with Slide Heel).
+    if (StopOn(t, s)) {
+        const size_t n = out.size();
+        for (size_t i = 0; i < n; ++i) {
+            const AutoKind w = AutoStopKindOf(out[i]);
+            if (w != out[i] && std::find(out.begin(), out.end(), w) == out.end()) out.push_back(w);
+        }
     }
     return out;
 }
@@ -161,9 +193,63 @@ bool AutoStartDefault(AutoType t)
     return InRangeType(t) && AutoTypeRow(t).start_option && AutoKindRow(AutoKindsOf(t).front()).at_start;
 }
 
+bool AutoStopDefault(AutoType t)
+{
+    return InRangeType(t) && AutoTypeRow(t).stop_option && AutoTypeRow(t).stop_default;
+}
+
 AutoSettings::AutoSettings()
 {
-    for (int t = 0; t < kAutoTypeCount; ++t) at_start[t] = AutoStartDefault(static_cast<AutoType>(t));
+    for (int t = 0; t < kAutoTypeCount; ++t) {
+        at_start[t] = AutoStartDefault(static_cast<AutoType>(t));
+        with_stop[t] = AutoStopDefault(static_cast<AutoType>(t));
+    }
+}
+
+std::vector<AutoMarkAt> AutoMarkAtOptions(AutoType t)
+{
+    std::vector<AutoMarkAt> out;
+    if (!InRangeType(t)) return out;
+    const AutoTypeInfo& r = AutoTypeRow(t);
+    if (r.stop_mark) out.push_back(AutoMarkAt::Stop);
+    if (r.start_option) {
+        out.push_back(AutoMarkAt::Peak);
+        out.push_back(AutoMarkAt::Start);
+    }
+    if (r.start_option && r.stop_option) out.push_back(AutoMarkAt::StartStop);
+    return out;
+}
+
+const char* AutoMarkAtLabel(AutoMarkAt m)
+{
+    switch (m) {
+    case AutoMarkAt::Stop: return "Stop";
+    case AutoMarkAt::Peak: return "Peak";
+    case AutoMarkAt::Start: return "Start";
+    case AutoMarkAt::StartStop: return "Start & Stop";
+    }
+    return "?";
+}
+
+AutoMarkAt AutoMarkAtOf(AutoType t, const AutoSettings& s)
+{
+    if (!InRangeType(t)) return AutoMarkAt::Peak;
+    const int           ti = static_cast<int>(t);
+    const AutoTypeInfo& r = AutoTypeRow(t);
+    if (r.start_option && s.at_start[ti]) return StopOn(t, s) ? AutoMarkAt::StartStop : AutoMarkAt::Start;
+    if (r.stop_mark && !s.punch_peak) return AutoMarkAt::Stop;
+    return AutoMarkAt::Peak;
+}
+
+void SetAutoMarkAt(AutoType t, AutoMarkAt m, AutoSettings& s)
+{
+    const std::vector<AutoMarkAt> opts = AutoMarkAtOptions(t);
+    if (std::find(opts.begin(), opts.end(), m) == opts.end()) return;
+    const int           ti = static_cast<int>(t);
+    const AutoTypeInfo& r = AutoTypeRow(t);
+    s.at_start[ti] = m == AutoMarkAt::Start || m == AutoMarkAt::StartStop;
+    s.with_stop[ti] = r.stop_option && m == AutoMarkAt::StartStop;
+    if (r.stop_mark && !s.at_start[ti]) s.punch_peak = m == AutoMarkAt::Peak;  // Punch's own mode
 }
 
 const char* AutoTypeLabel(AutoType t)
@@ -281,10 +367,11 @@ bool operator==(const AutoTypeSettings& a, const AutoTypeSettings& b)
 bool operator==(const AutoSettings& a, const AutoSettings& b)
 {
     for (int t = 0; t < kAutoTypeCount; ++t)
-        if (!(a.type[t] == b.type[t]) || a.separate_parts[t] != b.separate_parts[t] || a.at_start[t] != b.at_start[t])
+        if (!(a.type[t] == b.type[t]) || a.separate_parts[t] != b.separate_parts[t] || a.at_start[t] != b.at_start[t] ||
+            a.with_stop[t] != b.with_stop[t])
             return false;
     return a.separate_steps == b.separate_steps && a.hand_pivot_any == b.hand_pivot_any &&
-           a.slide_parts == b.slide_parts && a.pivot_parts == b.pivot_parts;
+           a.slide_parts == b.slide_parts && a.pivot_parts == b.pivot_parts && a.punch_peak == b.punch_peak;
 }
 
 bool AutoCategoryInBlocks(const std::vector<Block>& blocks, AutoCategory c)
@@ -322,9 +409,16 @@ bool AutoPending(const AutoSettings& ui, const AutoSettings& item)
         if (AutoTypeRow(static_cast<AutoType>(t)).start_option && ui.type[t].on && item.type[t].on &&
             ui.at_start[t] != item.at_start[t])
             return true;
+        // Story 10-12e: a `stop_option` type switched between Start and Start & Stop.
+        if (ui.type[t].on && item.type[t].on && StopOn(static_cast<AutoType>(t), ui) != StopOn(static_cast<AutoType>(t), item))
+            return true;
     }
     const int step = static_cast<int>(AutoType::Step), hp = static_cast<int>(AutoType::HandPivot);
     const int sl = static_cast<int>(AutoType::Slide), pv = static_cast<int>(AutoType::Pivot);
+    const int pu = static_cast<int>(AutoType::Punch);
+    // Story 10-9o: Punch switched between Stop and Peak (not at the start, where neither shows).
+    if (ui.type[pu].on && item.type[pu].on && !ui.at_start[pu] && !item.at_start[pu] && ui.punch_peak != item.punch_peak)
+        return true;
     return (ui.type[step].on && item.type[step].on && ui.separate_steps != item.separate_steps) ||
            (ui.type[hp].on && item.type[hp].on && ui.hand_pivot_any != item.hand_pivot_any) ||
            (ui.type[sl].on && item.type[sl].on && ui.slide_parts != item.slide_parts) ||
@@ -361,10 +455,11 @@ std::vector<Block> AutoBlocks(const AutoSettings& s)
 AutoSettings ReadAutoSettings(const std::vector<Block>& blocks)
 {
     AutoSettings s;
-    bool combined = false, separate = false, strict = false, any = false;
+    bool combined = false, separate = false, strict = false, any = false, punch_stop = false, punch_peak = false;
     bool scuff_mode[2][3] = {};  // story 10-8m: per scuff type (slide, pivot), the modes its blocks say
     bool split[kAutoTypeCount][2] = {};  // story 10-9a-3: per part_split type, combined / part blocks seen
     bool start[kAutoTypeCount][2] = {};  // story 10-9c: per start_option type, peak / start blocks seen
+    bool stop[kAutoTypeCount] = {};      // story 10-12e: per stop_option type, a stop block seen
     for (const Block& b : blocks) {
         AutoKind k;
         if (!AutoBlockKind(b, &k, nullptr)) continue;
@@ -376,10 +471,14 @@ AutoSettings ReadAutoSettings(const std::vector<Block>& blocks)
         }
         if (k == AutoKind::Step) combined = true;
         if (k == AutoKind::Heel || k == AutoKind::Toe) separate = true;
-        if (DefaultTwin(k) == AutoKind::HandPivot) strict = true;  // story 10-9j: either flavour
-        if (DefaultTwin(k) == AutoKind::HandPivotAny) any = true;
+        // Story 10-9j: either flavour; story 10-12e-3: or its stop kind.
+        if (DefaultTwin(AutoStartKindOfStop(k)) == AutoKind::HandPivot) strict = true;
+        if (DefaultTwin(AutoStartKindOfStop(k)) == AutoKind::HandPivotAny) any = true;
+        if (k == AutoKind::Punch) punch_stop = true;  // story 10-9o
+        if (k == AutoKind::PunchPeak) punch_peak = true;
         if (AutoTypeRow(AutoTypeOfKind(k)).part_split) split[t][PartSplitKind(k) ? 1 : 0] = true;
-        if (AutoTypeRow(AutoTypeOfKind(k)).start_option) start[t][AutoKindRow(k).at_start ? 1 : 0] = true;
+        if (AutoKindRow(k).at_stop) stop[t] = true;  // story 10-12e: no flavour
+        else if (AutoTypeRow(AutoTypeOfKind(k)).start_option) start[t][AutoKindRow(k).at_start ? 1 : 0] = true;
         if (t == static_cast<int>(AutoType::Slide) || t == static_cast<int>(AutoType::Pivot))
             scuff_mode[t == static_cast<int>(AutoType::Pivot) ? 1 : 0][static_cast<int>(ScuffMode(k))] = true;
     }
@@ -393,10 +492,20 @@ AutoSettings ReadAutoSettings(const std::vector<Block>& blocks)
     }
     s.separate_steps = separate && !combined;
     s.hand_pivot_any = any && !strict;
+    s.punch_peak = punch_peak && !punch_stop;
     for (int t = 0; t < kAutoTypeCount; ++t) {
         s.separate_parts[t] = split[t][1] && !split[t][0];
         // Story 10-9j: the flavour its blocks say; none or both, the type's default.
         if (start[t][0] != start[t][1]) s.at_start[t] = start[t][1];
+        // Story 10-12e: Start & Stop when its stop blocks are there (with the Start ones, or alone:
+        // the type's Start). Story 10-12e-3: a ticked type with none is not (its default may be:
+        // Spin), and never at the Peak.
+        if (stop[t] && AutoTypeRow(static_cast<AutoType>(t)).stop_option && !(start[t][0] && !start[t][1])) {
+            s.with_stop[t] = true;
+            s.at_start[t] = true;
+        } else if (s.type[t].on) {
+            s.with_stop[t] = false;
+        }
     }
     return s;
 }
@@ -482,7 +591,9 @@ std::vector<int> ApplyAutoSettings(std::vector<Block>& blocks, const AutoSetting
         for (size_t i = 0; i < old.size(); ++i) {
             AutoKind k;
             char     side;
-            if (keep[i] || !AutoBlockKind(old[i], &k, &side) || side != ws || AutoTypeOfKind(k) != AutoTypeOfKind(wk))
+            // Story 10-12e-3: a stop block from a stop block, a start block from a start one.
+            if (keep[i] || !AutoBlockKind(old[i], &k, &side) || side != ws || AutoTypeOfKind(k) != AutoTypeOfKind(wk) ||
+                AutoKindRow(k).at_stop != AutoKindRow(wk).at_stop)
                 continue;
             nb.sens = old[i].sens_from >= 0.0 ? old[i].sens_from : old[i].sens;
             nb.offset_ms = old[i].offset_ms;
@@ -496,7 +607,7 @@ std::vector<int> ApplyAutoSettings(std::vector<Block>& blocks, const AutoSetting
             AutoKind k;
             char     side;
             if (keep[i] || rid_used[i] || old[i].rid.empty() || !AutoBlockKind(old[i], &k, &side) || side != ws ||
-                AutoTypeOfKind(k) != AutoTypeOfKind(wk))
+                AutoTypeOfKind(k) != AutoTypeOfKind(wk) || AutoKindRow(k).at_stop != AutoKindRow(wk).at_stop)
                 continue;
             rid_used[i] = true;
             nb.rid = old[i].rid;
@@ -522,6 +633,21 @@ std::vector<int> ApplyAutoSettings(std::vector<Block>& blocks, const AutoSetting
         AutoKind k;
         char     side;
         if (keep[i] || !AutoBlockKind(old[i], &k, &side)) continue;
+        // Story 10-12e-3: a stop block dropped by a part mode switch: its edits go to the stop block
+        // of the start kind its own start kind's edits go to (none when Start & Stop is left).
+        if (AutoKindRow(k).at_stop) {
+            const AutoKind        sk = AutoStartKindOfStop(k);
+            const AutoType        st = AutoTypeOfKind(k);
+            std::vector<AutoKind> to;
+            if (sk == AutoKind::Slide) to = {AutoKind::SlideHeel, AutoKind::SlideHeelLongest};
+            else if (sk == AutoKind::Pivot) to = {AutoKind::PivotHeel, AutoKind::PivotHeelLongest};
+            else if (ScuffMode(sk) != ScuffParts::Combined)
+                to = {st == AutoType::Slide ? AutoKind::Slide : AutoKind::Pivot};
+            else if (AutoTypeRow(st).part_split) to = {PartSplitKindOf(st, !PartSplitKind(sk), true)};
+            for (AutoKind w : to)
+                if (map[i] < 0 && AutoStopKindOf(w) != w) map[i] = find_new(AutoStopKindOf(w), side);
+            continue;
+        }
         const AutoKind dk = DefaultTwin(k);
         if (k == AutoKind::Step) map[i] = find_new(AutoKind::Heel, side);
         else if (k == AutoKind::Heel || k == AutoKind::Toe) map[i] = find_new(AutoKind::Step, side);
@@ -680,6 +806,7 @@ std::vector<Event> AutoEventsImpl(const std::vector<AutoAnalysis>& analyses, con
     std::vector<double>   period;  // per event in `out`: its analysis' loop period (0: not looping)
     std::vector<const char*> part;  // per event in `out`: its kind's role key ("heel", "toe"; "" = the foot)
     std::vector<char>        sides; // per event in `out`: its block's side (story 10-9e)
+    std::vector<char>        stops; // per event in `out`: of a stop kind (story 10-12e-3)
     // Each analysis' event sources (the kinds' rows: foot events, hand events...), each computed
     // once, when a block first reads it.
     struct Source {
@@ -750,6 +877,7 @@ std::vector<Event> AutoEventsImpl(const std::vector<AutoAnalysis>& analyses, con
             period.push_back(loop_period);
             part.push_back(row.role_key ? row.role_key : "");
             sides.push_back(side);
+            stops.push_back(row.at_stop ? 1 : 0);
         }
     }
     // Story 10-9a: a Land replaces the steps within kAutoReplaceS of it, a Jump the lift-offs, on
@@ -772,19 +900,24 @@ std::vector<Event> AutoEventsImpl(const std::vector<AutoAnalysis>& analyses, con
                 if (!at_time && !in_span) continue;
                 if (tr.replaces_own_side && sides[j] != sides[i]) continue;
                 if (*part[i] && *part[j] && std::strcmp(part[i], part[j]) != 0) continue;
-                // The distance to the event's time (at_time) or to its span [start, end] (in_span).
-                const double lo = in_span ? raw_start[i] : raw[i], hi = in_span ? raw_end[i] : raw[i];
-                double d = std::fabs(raw[j] - raw[i]);
-                if (raw[j] >= lo && raw[j] <= hi) d = 0.0;
-                else d = std::min(std::fabs(raw[j] - lo), std::fabs(raw[j] - hi));
+                // The distance to the event's time (at_time) or to its span [start, end] (in_span;
+                // story 10-9o: at_time too with the row's replaces_span).
+                const bool   span = in_span || (at_time && tr.replaces_span);  // story 10-9o
+                const double lo = span ? raw_start[i] : raw[i], hi = span ? raw_end[i] : raw[i];
+                // Story 10-12e-3: a stop event is judged at its motion's start, so it goes exactly
+                // when its Start marker would (a Swing Stop with its Swing).
+                const double rj = stops[j] ? raw_start[j] : raw[j];
+                double d = std::fabs(rj - raw[i]);
+                if (rj >= lo && rj <= hi) d = 0.0;
+                else d = std::min(std::fabs(rj - lo), std::fabs(rj - hi));
                 // A loop: the distance through the seam too.
                 if (period[i] > 0.0) {
-                    double dl = std::fmod(std::fabs(raw[j] - lo), period[i]);
+                    double dl = std::fmod(std::fabs(rj - lo), period[i]);
                     dl = std::min(dl, period[i] - dl);
-                    double dh = std::fmod(std::fabs(raw[j] - hi), period[i]);
+                    double dh = std::fmod(std::fabs(rj - hi), period[i]);
                     dh = std::min(dh, period[i] - dh);
                     d = std::min(d, std::min(dl, dh));
-                    for (double w : {raw[j] - period[i], raw[j] + period[i]})
+                    for (double w : {rj - period[i], rj + period[i]})
                         if (w >= lo && w <= hi) d = 0.0;
                 }
                 if (d <= kAutoReplaceS + 1e-9) {
@@ -1036,15 +1169,6 @@ std::vector<AutoSensResult> SearchAutoSensitivity(const std::vector<Block>& bloc
         if (!IsActiveAutoBlock(b) || AutoBlockPartMissing(b, role_to_bone)) continue;
         if (i >= event_counts.size() || event_counts[i] != 0) continue;  // has events (or unknown): untouched
         if (GroupHasEvents(blocks, event_counts, i)) continue;  // story 10-9a-3: its sibling holds the event
-        {  // stories 10-9f / 10-9g / 10-9e / 10-9d / 10-9c: a type its row keeps out of the search
-           // (Spin, Jolt, Tap, Drag, Clap, Hand on body, Kick, Swing, Punch): counted as searched
-           // (Detect is not lit for it), neither raised nor none
-            AutoKind k;
-            if (AutoBlockKind(b, &k, nullptr) && AutoTypeRow(AutoTypeOfKind(k)).no_sens_raise) {
-                r.searched = true;
-                continue;
-            }
-        }
         const double start = std::isfinite(b.sens) ? std::clamp(b.sens, 0.0, 100.0) : kAutoDefaultSens;
         if (CountAt(b, start, role_tracks, runs, looping) != 0) continue;  // a failed analysis, or events after all
         const int at100 = CountAt(b, 100.0, role_tracks, runs, looping);

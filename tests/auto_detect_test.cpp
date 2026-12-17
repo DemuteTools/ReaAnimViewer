@@ -286,6 +286,24 @@ Block HeelRule(const std::string& marker)
     return b;
 }
 
+// Story 10-12e-3: every `stop` event of a Detect run sits at the end of a physics event of kind k
+// on that side (its scuff's end_s), one per `start` event.
+void CheckStops(const std::vector<Event>& ev, const std::string& start, const std::string& stop,
+                const std::vector<PhysicsEvent>& phys, PhysicsKind k, char side)
+{
+    int ns = 0, np = 0;
+    for (const Event& e : ev) {
+        ns += e.marker == start;
+        if (e.marker != stop) continue;
+        ++np;
+        bool at_end = false;
+        for (const PhysicsEvent& q : phys)
+            at_end = at_end || (q.kind == k && q.side == side && std::fabs(q.end_s - e.time_s) < 1e-9);
+        CHECK(at_end);
+    }
+    CHECK(ns >= 1 && np == ns);
+}
+
 }  // namespace
 
 int main()
@@ -563,6 +581,19 @@ int main()
             CHECK(ev[0].strength > 80.0 && ev[0].strength < 95.0);
             CHECK(ev[0].time_s > 0.95 && ev[0].time_s < 1.05);
         }
+        // Story 10-12e-3: Start & Stop, combined and Each part: each Pivot ... Stop at its scuff's end.
+        const PhysicsParams             pp = AutoPhysicsParams(AutoType::Pivot, 50.0, false);
+        const std::vector<PhysicsEvent> phys = FootEvents(AnalyseMotion(rig, pp), pp);
+        AutoSettings                    ss;
+        ss.type[static_cast<int>(AutoType::Pivot)].on = true;
+        SetAutoMarkAt(AutoType::Pivot, AutoMarkAt::StartStop, ss);
+        const std::vector<Event> sev = DetectAutoEvents(AutoBlocks(ss), rig, nullptr, false);
+        CheckStops(sev, "Pivot L", "Pivot Stop L", phys, PhysicsKind::Pivot, 'L');
+        CHECK(sev.size() == 2);
+        ss.pivot_parts = ScuffParts::EachPart;
+        const std::vector<Event> pev = DetectAutoEvents(AutoBlocks(ss), rig, nullptr, false);
+        CheckStops(pev, "Pivot Toe L", "Pivot Toe Stop L", phys, PhysicsKind::Pivot, 'L');
+        CHECK(pev.size() == 2);
     }
 
     // Sensitivity on a slow slide: the planted left foot slides 0.18 m/s for 400 ms (0.21 leg/s,
@@ -584,6 +615,16 @@ int main()
         if (sl80.size() == 1) {
             CHECK(std::fabs(sl80[0].time_s - 1.0) < 0.05 && sl80[0].marker == "Slide L");
             CHECK(sl80[0].speed > 0.0);
+        }
+        // Story 10-12e-3: Start & Stop at 80 %: Slide L at the start, Slide Stop L at its end.
+        {
+            const PhysicsParams sp = AutoPhysicsParams(AutoType::Slide, 80.0, false);
+            AutoSettings        ss;
+            ss.type[static_cast<int>(AutoType::Slide)].on = true;
+            ss.type[static_cast<int>(AutoType::Slide)].sens = 80.0;
+            SetAutoMarkAt(AutoType::Slide, AutoMarkAt::StartStop, ss);
+            const std::vector<Event> sev = DetectAutoEvents(AutoBlocks(ss), rig, nullptr, false);
+            CheckStops(sev, "Slide L", "Slide Stop L", FootEvents(AnalyseMotion(rig, sp), sp), PhysicsKind::Slide, 'L');
         }
         for (int s = 0; s <= 100; s += 10) {
             for (Block& b : blocks) b.sens = s;
@@ -893,12 +934,14 @@ int main()
                               t == static_cast<int>(AutoType::HandOnBody) ||  // story 10-9d
                               t == static_cast<int>(AutoType::Swing) || t == static_cast<int>(AutoType::Punch) ||  // 10-9c
                               t == static_cast<int>(AutoType::ArmJump) || t == static_cast<int>(AutoType::ArmLand) ||
-                              t == static_cast<int>(AutoType::Slap) ||  // 10-9k, 10-9l
-                              t == static_cast<int>(AutoType::Strike);  // 10-9n
+                              t == static_cast<int>(AutoType::Slap);  // 10-9k, 10-9l
             // Story 10-9b: Elbow in Arms, Sit and Fall in Body.
             const bool arms = hand || t == static_cast<int>(AutoType::Elbow);
             const bool body = t == static_cast<int>(AutoType::Jolt) || t == static_cast<int>(AutoType::Spin) ||  // 10-9g, 10-9f
-                              t == static_cast<int>(AutoType::Sit) || t == static_cast<int>(AutoType::Fall);
+                              t == static_cast<int>(AutoType::Sit) || t == static_cast<int>(AutoType::Fall) ||
+                              t == static_cast<int>(AutoType::Crouch) || t == static_cast<int>(AutoType::StandUp) ||  // 10-12e
+                              t == static_cast<int>(AutoType::Bend) || t == static_cast<int>(AutoType::Rise) ||
+                              t == static_cast<int>(AutoType::Dash);  // 10-12e-2
             CHECK(AutoCategoryOf(static_cast<AutoType>(t)) ==
                   (arms ? AutoCategory::Arms : body ? AutoCategory::Body : AutoCategory::Legs));
         }
@@ -912,24 +955,33 @@ int main()
                     continue;  // one marker name, one colour
                 // Story 10-8m: a heel scuff block takes its type's colour; a Longest part block its
                 // Each part counterpart's.
-                // Story 10-9j: a scuff's Peak twin as its Start kind (the same colour).
-                AutoKind kk = StartKindOfWord(static_cast<AutoKind>(k)), jk = StartKindOfWord(static_cast<AutoKind>(j));
+                // Story 10-9j: a scuff's Peak twin as its Start kind (the same colour). Story
+                // 10-12e-3: two stop kinds as their Start kinds; a stop kind and a start / peak kind
+                // always differ.
+                const bool ks = AutoKindRow(static_cast<AutoKind>(k)).at_stop, js = AutoKindRow(static_cast<AutoKind>(j)).at_stop;
+                AutoKind   kk = StartKindOfWord(AutoStartKindOfStop(static_cast<AutoKind>(k)));
+                AutoKind   jk = StartKindOfWord(AutoStartKindOfStop(static_cast<AutoKind>(j)));
                 if (kk > jk) std::swap(kk, jk);
-                if (kk == jk || (kk == AutoKind::HandPivot && jk == AutoKind::HandPivotAny) ||
-                    (kk == AutoKind::HandPivotAny && jk == AutoKind::HandPivot))
-                    continue;
-                if ((kk == AutoKind::Slide && (jk == AutoKind::SlideHeel || jk == AutoKind::SlideHeelLongest)) ||
-                    (kk == AutoKind::Pivot && (jk == AutoKind::PivotHeel || jk == AutoKind::PivotHeelLongest)) ||
-                    (kk >= AutoKind::SlideHeel && kk <= AutoKind::PivotToe && jk == static_cast<AutoKind>(static_cast<int>(kk) + 4)))
-                    continue;
-                // Story 10-9a-3: a lift-off / jump / land heel block takes its type's colour.
-                if ((kk == AutoKind::Lift && jk == AutoKind::LiftHeel) || (kk == AutoKind::Jump && jk == AutoKind::JumpHeel) ||
-                    (kk == AutoKind::Land && jk == AutoKind::LandHeel))
-                    continue;
-                // Story 10-9c: a Start kind shares its Peak twin's colour; a kick heel block the kick's.
-                const AutoKind pk = AutoKindRow(kk).sound_key, pj = AutoKindRow(jk).sound_key;
-                if (pk == pj || (pk == AutoKind::Kick && pj == AutoKind::KickHeel) || (pk == AutoKind::KickHeel && pj == AutoKind::Kick))
-                    continue;
+                auto exempt = [&]() {
+                    if (ks != js) return false;
+                    if (kk == jk || (kk == AutoKind::HandPivot && jk == AutoKind::HandPivotAny) ||
+                        (kk == AutoKind::HandPivotAny && jk == AutoKind::HandPivot))
+                        return true;
+                    if ((kk == AutoKind::Slide && (jk == AutoKind::SlideHeel || jk == AutoKind::SlideHeelLongest)) ||
+                        (kk == AutoKind::Pivot && (jk == AutoKind::PivotHeel || jk == AutoKind::PivotHeelLongest)) ||
+                        (kk >= AutoKind::SlideHeel && kk <= AutoKind::PivotToe &&
+                         jk == static_cast<AutoKind>(static_cast<int>(kk) + 4)))
+                        return true;
+                    // Story 10-9a-3: a lift-off / jump / land heel block takes its type's colour.
+                    if ((kk == AutoKind::Lift && jk == AutoKind::LiftHeel) || (kk == AutoKind::Jump && jk == AutoKind::JumpHeel) ||
+                        (kk == AutoKind::Land && jk == AutoKind::LandHeel))
+                        return true;
+                    // Story 10-9c: a Start kind shares its Peak twin's colour; a kick heel block the kick's.
+                    const AutoKind pk = AutoKindRow(kk).sound_key, pj = AutoKindRow(jk).sound_key;
+                    return pk == pj || (pk == AutoKind::Kick && pj == AutoKind::KickHeel) ||
+                           (pk == AutoKind::KickHeel && pj == AutoKind::Kick);
+                };
+                if (exempt()) continue;
                 for (char side : {'L', 'R'})
                     CHECK(AutoDefaultColor(static_cast<AutoKind>(k), side) != AutoDefaultColor(static_cast<AutoKind>(j), side));
             }
@@ -1118,8 +1170,9 @@ int main()
             hands[static_cast<size_t>(Role::RightHand)] = static_cast<int>(Role::RightHand);
             const bool no_scale = !AutoMissingParts(AutoType::Grab, false, hands).empty();
             for (int ki = 0; ki < kAutoKindCount; ++ki) {
-                // Story 10-9j: a scuff's Peak twin needs what its Start kind needs.
-                const AutoKind k = StartKindOfWord(static_cast<AutoKind>(ki));
+                // Story 10-9j: a scuff's Peak twin needs what its Start kind needs; story 10-12e-3:
+                // a stop kind too.
+                const AutoKind k = StartKindOfWord(AutoStartKindOfStop(static_cast<AutoKind>(ki)));
                 const bool     sep = k == AutoKind::Heel || k == AutoKind::Toe || k == AutoKind::SlideHeel ||
                                k == AutoKind::SlideToe || k == AutoKind::SlideHeelLongest || k == AutoKind::SlideToeLongest ||
                                (k >= AutoKind::LiftHeel && k <= AutoKind::LandToe) ||  // story 10-9a-3: the lift-off / jump / land parts
@@ -1184,13 +1237,29 @@ int main()
                     case AutoKind::Swing:
                     case AutoKind::SwingStart:
                     case AutoKind::Punch:
-                    case AutoKind::Strike:  // story 10-9n: a swing's parts
+                    case AutoKind::PunchPeak:  // story 10-9o
                     case AutoKind::PunchStart: parts = {Role::Chest, side == 'R' ? Role::RightHand : Role::LeftHand}; break;
                     // Story 10-9k: the arms of a jump: a jump's parts and a swing's.
                     case AutoKind::ArmJump:
                     case AutoKind::ArmLand:
                         parts = {Role::Hips, Role::LeftHeel, Role::RightHeel, Role::Chest,
                                  side == 'R' ? Role::RightHand : Role::LeftHand};
+                        break;
+                    // Story 10-12e: Crouch / Stand Up as a jump; Bend / Rise as a jump plus the
+                    // neck (listed without a neck, chest nor spine) and the hip line (without the
+                    // shoulders either).
+                    case AutoKind::Crouch:
+                    case AutoKind::CrouchStop:
+                    case AutoKind::StandUp:
+                    case AutoKind::StandUpStop:
+                    case AutoKind::Dash:  // story 10-12e-2: Dash as Crouch
+                    case AutoKind::DashPeak:
+                    case AutoKind::DashStop: parts = {Role::Hips, Role::LeftHeel, Role::RightHeel}; break;
+                    case AutoKind::Bend:
+                    case AutoKind::BendStop:
+                    case AutoKind::Rise:
+                    case AutoKind::RiseStop:
+                        parts = {Role::Hips, Role::Neck, Role::LeftUpLeg, Role::RightUpLeg, Role::LeftHeel, Role::RightHeel};
                         break;
                     default: parts = {side == 'R' ? Role::RightHand : Role::LeftHand}; break;
                     }
@@ -1402,6 +1471,15 @@ int main()
             for (const Event& e : lax) {
                 CHECK(e.block == 1 && e.marker == "Hand Pivot R" && e.speed == 0.0);
                 CHECK(e.strength > 80.0 && e.strength < 95.0 && e.time_s > 1.1 && e.time_s < 1.2);
+            }
+            // Story 10-12e-3: Start & Stop: Hand Pivot Stop R at the turn's end.
+            {
+                AutoSettings ss = any;
+                SetAutoMarkAt(AutoType::HandPivot, AutoMarkAt::StartStop, ss);
+                PhysicsParams hp = AutoPhysicsParams(AutoType::HandPivot, 50.0, false);
+                hp.hand_pivot_after_grab = false;
+                CheckStops(DetectAutoEvents(AutoBlocks(ss), rig, nullptr, false), "Hand Pivot R", "Hand Pivot Stop R",
+                           HandEvents(AnalyseMotion(rig, hp), hp), PhysicsKind::HandPivot, 'R');
             }
             any.type[static_cast<int>(AutoType::HandPivot)].offset_ms = 30.0;
             const std::vector<Event> later = DetectAutoEvents(AutoBlocks(any), rig, nullptr, false);
@@ -2368,8 +2446,8 @@ int main()
             CHECK(lanes.size() == 1);
             if (lanes.size() == 1) CHECK(lanes[0].unit == "g" && lanes[0].above && lanes[0].threshold == 1.0);
         }
-        // Review: Detect never raises Jolt: a walk with no jolt is searched (Detect not lit for it),
-        // neither raised nor "none up to 100 %", its sensitivity unchanged.
+        // Story 10-9q: Detect raises Jolt as every ticked type: a walk with no jolt at the default
+        // gets its softest step's jolt at 75 %.
         {
             Options wo;
             wo.dur = 4.3;
@@ -2380,10 +2458,7 @@ int main()
             for (int r = 0; r < static_cast<int>(Role::Count); ++r) full[static_cast<size_t>(r)] = r;
             const std::vector<AutoSensResult> sr = SearchAutoSensitivity(jb, walk, {0}, full, false);
             CHECK(sr.size() == 1);
-            if (sr.size() == 1) CHECK(sr[0].searched && !sr[0].raised && !sr[0].none && sr[0].sens == jb[0].sens);
-            CHECK(AutoTypeRow(AutoType::Jolt).no_sens_raise);
-            for (int t = 0; t <= static_cast<int>(AutoType::Land); ++t)  // the Legs and Arms types still raise
-                CHECK(!AutoTypeRow(static_cast<AutoType>(t)).no_sens_raise);
+            if (sr.size() == 1) CHECK(sr[0].searched && sr[0].raised && !sr[0].none && sr[0].sens == 75.0);
         }
         // Review: on a loop, a landing just before the seam and the other foot's just after it
         // (100 ms apart through the seam) make one jolt, at the earlier one (before the seam).
@@ -2507,8 +2582,7 @@ int main()
         rest.hand[0] = toward(Vec3d{-0.6, 0.75, 0.3}, Vec3d{-0.1, 0.75, -0.02}, 0.5, 0.5);
         CHECK(HandOnBodyEvents(AnalyseMotion(Rig(Planted(-0.1, 0.0), Planted(0.1, 0.0), rest))).empty());
         // Review 10-9d: a slower touch (1 m/s, 1.15 leg/s) is none at the default sensitivity and
-        // found at 100 %, but Detect's search never raises a touch type (no_sens_raise): the
-        // block counts as searched, neither raised nor none. Clap is kept out the same way.
+        // found at 100 %. Story 10-9q: Detect raises it (70 %); the right hand and Clap find none.
         {
             Options                      soft = o;
             soft.hand[0] = toward(Vec3d{-0.1, 0.75, 0.4}, Vec3d{-0.1, 0.75, -0.02}, 0.5, 1.0);  // head-on
@@ -2525,8 +2599,11 @@ int main()
             const std::vector<Block>          sb = AutoBlocks(ss);
             const std::vector<AutoSensResult> res = SearchAutoSensitivity(sb, srig, std::vector<int>(sb.size(), 0), smap, false);
             CHECK(res.size() == sb.size() && sb.size() == 4);
-            for (const AutoSensResult& r : res) CHECK(r.searched && !r.raised && !r.none && r.sens == 50.0);
-            CHECK(AutoTypeRow(AutoType::HandOnBody).no_sens_raise && AutoTypeRow(AutoType::Clap).no_sens_raise);
+            for (size_t i = 0; i < res.size() && i < sb.size(); ++i) {
+                const bool touch_l = sb[i].auto_type == "hand_body" && sb[i].auto_side == 'L';
+                CHECK(res[i].searched && res[i].raised == touch_l && res[i].none == !touch_l);
+                CHECK(res[i].sens == (touch_l ? 70.0 : 50.0));
+            }
         }
         // Review 10-9d: the body coming onto a hand held still (a climb's last pull) is no touch:
         // the same closing, but made by the body. The whole body moves 0.4 m forward at 2 m/s and

@@ -287,6 +287,28 @@ void TestDrag()
     PhysicsParams p;
     p.drag_min_s = 1.0;
     CHECK(FootDragEvents(a, p).empty());
+    // Story 10-12e-3: Drag's Peak twin where the toe slides fastest, inside the span; through
+    // Detect, Start & Stop gives Drag R at the start and Drag Stop R at the end.
+    {
+        const std::vector<BoneTrack>    rt = Rig(Planted(-0.2), Dragging(0.0), 3.0);
+        const PhysicsAnalysis           pa = AnalyseMotion(rt, AutoPhysicsParams(AutoType::Drag, 50.0, false));
+        const std::vector<PhysicsEvent> st = FootDragEvents(pa, AutoPhysicsParams(AutoType::Drag, 50.0, false));
+        CHECK(st.size() == 1);
+        AutoSettings s;
+        const int    di = static_cast<int>(AutoType::Drag);
+        s.type[di].on = true;
+        SetAutoMarkAt(AutoType::Drag, AutoMarkAt::Peak, s);
+        const std::vector<Event> pk = DetectAutoEvents(AutoBlocks(s), rt, nullptr, false);
+        SetAutoMarkAt(AutoType::Drag, AutoMarkAt::StartStop, s);
+        const std::vector<Event> ss = DetectAutoEvents(AutoBlocks(s), rt, nullptr, false);
+        CHECK(pk.size() == 1 && ss.size() == 2);
+        if (st.size() == 1 && pk.size() == 1 && ss.size() == 2) {
+            CHECK(pk[0].marker == "Drag R" && pk[0].time_s > st[0].start_s && pk[0].time_s < st[0].end_s);
+            CHECK(pk[0].strength == st[0].strength);
+            CHECK(ss[0].marker == "Drag R" && std::fabs(ss[0].time_s - st[0].start_s) < 1e-9);
+            CHECK(ss[1].marker == "Drag Stop R" && std::fabs(ss[1].time_s - st[0].end_s) < 1e-9);
+        }
+    }
     // The mask: the right foot drags somewhere, the left never.
     const std::vector<char> mr = FootDragMask(a, PhysicsParams{}, 'R');
     const std::vector<char> ml = FootDragMask(a, PhysicsParams{}, 'L');
@@ -363,8 +385,8 @@ void TestDetect()
     CHECK(count(ev_tap, "Lift L") == count(ev_lifts, "Lift L"));
 }
 
-// Detect's sensitivity search never raises a silent Tap or Drag block (a walk's toe skims drag
-// from 67 %): searched, not raised, its value unchanged.
+// Story 10-9q: Detect's sensitivity search runs on a silent Tap or Drag block as on any type;
+// this walk holds none up to 100 %: searched, none, its value unchanged.
 void TestNoRaise()
 {
     const std::vector<BoneTrack> rt = Rig(Walk(0.4, -0.1), Walk(-0.1, 0.1), 4.0);
@@ -374,12 +396,10 @@ void TestNoRaise()
     std::vector<Block>     blocks = AutoBlocks(s);
     const std::vector<int> counts(blocks.size(), 0);
     const std::vector<int> bones(static_cast<size_t>(Role::Count), 0);
-    CHECK(AutoTypeRow(AutoType::Tap).no_sens_raise && AutoTypeRow(AutoType::Drag).no_sens_raise);
-    CHECK(!AutoTypeRow(AutoType::Step).no_sens_raise && !AutoTypeRow(AutoType::Land).no_sens_raise);
     const std::vector<AutoSensResult> r = SearchAutoSensitivity(blocks, rt, counts, bones, false);
     CHECK(r.size() == blocks.size() && !blocks.empty());
     for (size_t i = 0; i < r.size() && i < blocks.size(); ++i) {
-        CHECK(r[i].searched && !r[i].raised && !r[i].none);
+        CHECK(r[i].searched && !r[i].raised && r[i].none);  // story 10-9q: searched, none up to 100 %
         CHECK(r[i].sens == blocks[i].sens);
     }
 }

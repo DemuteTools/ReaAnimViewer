@@ -69,8 +69,11 @@
 //              (hand_touch.h): one marker, on the faster hand (Clap L / R).
 //   hand on body (story 10-9d) a hand lands at speed on the trunk, the head or a thigh, on that
 //              hand (Hand on body L / R). Strength = the closing speed (leg/s), both.
-//   swing      (story 10-9c) a hand's speed peak relative to the torso (Swing L / R).
-//   punch      (story 10-9c) the same, a straight thrust away from the shoulder (Punch L / R).
+//   swing      (story 10-9c) a hand's speed peak relative to the torso (Swing L / R): an arm
+//              movement that is no blow (story 10-9o: a counter-arm pulled back is none).
+//   punch      (story 10-9c, 10-9o) any fist blow, straight or arc, hitting or in the air (Punch
+//              L / R), marked where the arm stops (Stop, the default), at the hand's fastest (Peak)
+//              or where the motion starts (Start).
 //   Body
 //   jolt       (story 10-9g) an impact that shakes the gear and cloth: a foot step, a jump's
 //              landing or a body contact (a knee, a sit, a fall: 10-9b) where the centre of
@@ -79,13 +82,16 @@
 //   spin       (story 10-9f) the body turns about the vertical: the hip line's yaw rate above
 //              15 deg/s starts it, below 5 deg/s (or turning back) ends it, kept when it sweeps
 //              45 deg at least. Sideless: two blocks, "Spin" at its start (kind spin) and
-//              "Spin End" at its end (kind spin_end). Strength = the sweep (degrees).
+//              "Spin Stop" at its end (kind spin_end, the word kept; story 10-12e-3: Start & Stop,
+//              the default; a block saved as "Spin End" keeps its name). Strength = the sweep (degrees).
 //   Story 10-9c: kick (Legs) is a foot's speed peak relative to the torso, raised off the ground
 //   (Kick L / R; Separate: on the part fastest at the peak, Kick Heel L / Kick Toe L). Kick, swing
 //   and punch put their marker at the peak, or at the motion's start (AutoSettings::at_start, the
 //   types whose row says `start_option`: kinds kick_start, swing_start... sharing the peak kind's
 //   marker, colour and sound key; a block switched between them keeps its place, marker and
-//   edits). Strength = the peak speed (leg/s); see WhooshEvents (motion_physics.h).
+//   edits). Strength = the peak speed (leg/s); see WhooshEvents (motion_physics.h). Story 10-9o:
+//   punch marks the arm's stop by default (kind punch), its Peak is a mode (kind punch_peak,
+//   AutoSettings::punch_peak), its Start the twin of either (punch_start).
 //   Story 10-9j: the scuffs (slide, pivot, hand pivot) have the same choice, Start by default
 //   (their markers as before, at the scuff's start), Peak at the rub's speed peak (scuff_peak.h):
 //   kinds slide_peak, pivot_heel_peak, hand_pivot_peak... sharing the Start kind's marker, colour
@@ -133,14 +139,17 @@ namespace rav {
 // ---- Types and block kinds ---------------------------------------------------------------------
 
 // The types the section ticks (story 10-9e appends Tap and Drag, story 10-9b Knee, Elbow, Sit, Fall,
-// story 10-9d Clap and Hand on body, story 10-9c Kick, Swing and Punch, story 10-9l Slap, story 10-9n Strike).
+// story 10-9d Clap and Hand on body, story 10-9c Kick, Swing and Punch, story 10-9l Slap; story 10-9o
+// removed 10-9n's Strike, folded into Punch).
 enum class AutoType : int { Step = 0, LiftOff, Slide, Pivot, Grab, Release, HandPivot, Jump, Land, Jolt, Spin, Tap, Drag,
-                            Knee, Elbow, Sit, Fall, Clap, HandOnBody, Kick, Swing, Punch, HeelTap, ArmJump, ArmLand, Slap, Strike };
-constexpr int kAutoTypeCount = 27;  // story 10-9g: Jolt; 10-9f: Spin (Body, sideless); 10-9e: Tap, Drag; 10-9b; 10-9d; 10-9c; 10-9i: Heel Tap; 10-9k: Arms Jump, Land; 10-9l: Slap; 10-9n: Strike
+                            Knee, Elbow, Sit, Fall, Clap, HandOnBody, Kick, Swing, Punch, HeelTap, ArmJump, ArmLand, Slap,
+                            Crouch, StandUp, Bend, Rise, Dash };
+constexpr int kAutoTypeCount = 31;  // story 10-9g: Jolt; 10-9f: Spin (Body, sideless); 10-9e: Tap, Drag; 10-9b; 10-9d; 10-9c; 10-9i: Heel Tap; 10-9k: Arms Jump, Land; 10-9l: Slap; 10-12e: Crouch, Stand Up, Bend, Rise (Body, sideless); 10-12e-2: Dash (Body, sideless)
 // "Step", "Lift-off", "Slide scuff", "Pivot scuff", "Grab", "Release", "Pivot scuff" (the hand's),
 // "Jump", "Land", "Jolt" (story 10-9g, Body), "Spin" (story 10-9f, Body), "Tap", "Drag";
 // story 10-9b: "Knee", "Elbow", "Sit", "Fall"; story 10-9d: "Clap", "Hand on body"; story 10-9c:
-// "Kick", "Swing", "Punch"; story 10-9i: "Heel Tap"; story 10-9k: "Jump", "Land" (Arms); story 10-9l: "Slap"; story 10-9n: "Strike"
+// "Kick", "Swing", "Punch"; story 10-9i: "Heel Tap"; story 10-9k: "Jump", "Land" (Arms); story 10-9l: "Slap";
+// story 10-12e: "Crouch", "Stand Up", "Bend", "Rise"; story 10-12e-2: "Dash"
 const char* AutoTypeLabel(AutoType t);
 
 // Story 10-9-0: every type, category and kind has one descriptor row in auto_types.cpp (labels,
@@ -163,7 +172,7 @@ enum class AutoKind : int {
     Step = 0, Heel, Toe, Lift, Slide, Pivot, Grab, Release, HandPivot, HandPivotAny,
     SlideHeel, SlideToe, PivotHeel, PivotToe, SlideHeelLongest, SlideToeLongest, PivotHeelLongest, PivotToeLongest,
     Jump, Land, LiftHeel, LiftToe, JumpHeel, JumpToe, LandHeel, LandToe, Jolt,
-    Spin, SpinEnd,  // story 10-9f: a spin's start ("Spin") and end ("Spin End")
+    Spin, SpinEnd,  // story 10-9f: a spin's start ("Spin") and end ("Spin Stop" since 10-12e-3; word spin_end)
     Tap, Drag,      // story 10-9e
     Knee, Elbow, Sit, Fall,  // story 10-9b
     Clap, HandOnBody,        // story 10-9d
@@ -177,9 +186,22 @@ enum class AutoKind : int {
     HandPivotPeak, HandPivotAnyPeak,
     ArmJump, ArmLand,  // story 10-9k
     Slap,  // story 10-9l
-    Strike  // story 10-9n
+    PunchPeak,  // story 10-9o: the punch at the hand's fastest (Punch marks the stop)
+    // Story 10-12e: the body moves, each at its start (the default), its peak and its stop.
+    Crouch, CrouchPeak, CrouchStop, StandUp, StandUpPeak, StandUpStop, Bend, BendPeak, BendStop, Rise, RisePeak, RiseStop,
+    // Story 10-12e-2: the dash (a burst of travel speed), at its start (the default), its peak and its stop.
+    Dash, DashPeak, DashStop,
+    // Story 10-12e-3: Start & Stop on the other motions: per Start kind a stop kind (in the order of
+    // the Start kinds within each type: Spin's is spin_end), and the Peak twins Drag and Spin lacked.
+    SlideStop, SlideHeelStop, SlideToeStop, SlideHeelLongestStop, SlideToeLongestStop,
+    PivotStop, PivotHeelStop, PivotToeStop, PivotHeelLongestStop, PivotToeLongestStop,
+    HandPivotStop, HandPivotAnyStop,
+    KickStop, KickHeelStop, KickToeStop,
+    SwingStop,
+    DragPeak, DragStop,
+    SpinPeak
 };
-constexpr int kAutoKindCount = 64;
+constexpr int kAutoKindCount = 98;
 // "step", "heel", "toe", "lift", "slide", "pivot", "grab", "release", "hand_pivot", "hand_pivot_any",
 // "slide_heel", "slide_toe", "pivot_heel", "pivot_toe", "slide_heel_longest", "slide_toe_longest",
 // "pivot_heel_longest", "pivot_toe_longest", "jump", "land", "lift_heel", "lift_toe", "jump_heel",
@@ -188,7 +210,13 @@ constexpr int kAutoKindCount = 64;
 // "kick_start", "kick_heel_start", "kick_toe_start", "swing", "swing_start", "punch", "punch_start" (10-9c), "heel_tap" (10-9i),
 // "slide_peak", "slide_heel_peak", "slide_toe_peak", "slide_heel_longest_peak", "slide_toe_longest_peak",
 // "pivot_peak", "pivot_heel_peak", "pivot_toe_peak", "pivot_heel_longest_peak", "pivot_toe_longest_peak",
-// "hand_pivot_peak", "hand_pivot_any_peak" (10-9j), "arm_jump", "arm_land" (10-9k), "slap" (10-9l), "strike" (10-9n)
+// "hand_pivot_peak", "hand_pivot_any_peak" (10-9j), "arm_jump", "arm_land" (10-9k), "slap" (10-9l), "punch_peak" (10-9o; a saved "strike" block of
+// 10-9n is an unknown word: it stays inert), "crouch", "crouch_peak", "crouch_stop", "stand_up", "stand_up_peak",
+// "stand_up_stop", "bend", "bend_peak", "bend_stop", "rise", "rise_peak", "rise_stop" (10-12e), "dash",
+// "dash_peak", "dash_stop" (10-12e-2), "slide_stop", "slide_heel_stop", "slide_toe_stop",
+// "slide_heel_longest_stop", "slide_toe_longest_stop", "pivot_stop", "pivot_heel_stop", "pivot_toe_stop",
+// "pivot_heel_longest_stop", "pivot_toe_longest_stop", "hand_pivot_stop", "hand_pivot_any_stop", "kick_stop",
+// "kick_heel_stop", "kick_toe_stop", "swing_stop", "drag_peak", "drag_stop", "spin_peak" (10-12e-3)
 const char* AutoKindWord(AutoKind k);
 bool AutoKindFromWord(const std::string& w, AutoKind* out);
 AutoType AutoTypeOfKind(AutoKind k);
@@ -254,16 +282,44 @@ struct AutoSettings {
     // (lift-off, jump, land), by AutoType; ignored for the others.
     bool             separate_parts[kAutoTypeCount] = {};
     // Story 10-9c: the marker at the motion's start, not its peak, for the types whose row says
-    // `start_option` (kick, swing, punch; story 10-9j: slide, pivot, hand pivot), by AutoType;
+    // `start_option` (kick, swing, punch; story 10-9j: slide, pivot, hand pivot; story 10-12e-3:
+    // drag, spin), by AutoType;
     // ignored for the others. Default: the type's own (AutoStartDefault: Peak for kick, swing and
     // punch, Start for the scuffs).
     bool             at_start[kAutoTypeCount] = {};
-    AutoSettings();  // every type off, its modes the defaults (at_start: AutoStartDefault)
+    // Story 10-9o: a punch not at the start sits at the arm's stop (kind punch, the default) or,
+    // with punch_peak, at the hand's fastest (kind punch_peak). Ignored when at_start.
+    bool             punch_peak = false;
+    // Story 10-12e: Start & Stop for the types whose row says `stop_option` (the body moves; story
+    // 10-12e-3: every motion that is no impact: the scuffs, kick, swing, drag, spin), by AutoType:
+    // the Start marker plus "<its marker> Stop" where the motion ends (its stop kinds, a sound of
+    // their own). Read only with at_start (Peak / Start / Start & Stop); ignored for the others.
+    // Default: the type's own (AutoStopDefault: Spin's two markers, else off).
+    bool             with_stop[kAutoTypeCount] = {};
+    AutoSettings();  // every type off, its modes the defaults (at_start: AutoStartDefault, with_stop: AutoStopDefault)
 };
 // Story 10-9j: whether a `start_option` type's markers sit at the start by default: the flavour of
 // its first kind (the kinds it had before the option: kick's mark the peak, the scuffs' the start).
 // False for the others.
 bool AutoStartDefault(AutoType t);
+// Story 10-12e-3: whether a `stop_option` type is at Start & Stop by default (its row's
+// `stop_default`: Spin, its Spin and Spin Stop markers). False for the others.
+bool AutoStopDefault(AutoType t);
+
+// Story 10-12e-3: the "Marker at" choices of a type's card, one component for every card. A type
+// row offers some of them (Stop: `stop_mark`, Punch; Peak and Start: `start_option`; Start & Stop:
+// `stop_option`), always shown in this order.
+enum class AutoMarkAt : int { Stop = 0, Peak, Start, StartStop };
+constexpr int kAutoMarkAtCount = 4;
+// The choices a type offers, in the fixed order (empty: the card shows no Marker at).
+std::vector<AutoMarkAt> AutoMarkAtOptions(AutoType t);
+// "Stop", "Peak", "Start", "Start & Stop".
+const char* AutoMarkAtLabel(AutoMarkAt m);
+// The choice the settings make for a type (one of its options; Peak for a type with none).
+AutoMarkAt AutoMarkAtOf(AutoType t, const AutoSettings& s);
+// Sets a type's choice: at_start, with_stop (off unless Start & Stop) and, for a `stop_mark` type,
+// punch_peak. A choice the type does not offer changes nothing.
+void SetAutoMarkAt(AutoType t, AutoMarkAt m, AutoSettings& s);
 bool operator==(const AutoTypeSettings& a, const AutoTypeSettings& b);
 bool operator==(const AutoSettings& a, const AutoSettings& b);
 inline bool operator!=(const AutoSettings& a, const AutoSettings& b)
@@ -437,9 +493,8 @@ struct AutoSensResult {
 // 10-9a-3: nor a block whose group holds the event: another active block of the same `part_split`
 // type and side has events (Lift Heel L is silent when the toe leaves last), or, for a type whose
 // row says `shared_sides` (jump, land: one event per jump for both feet), another active block of
-// that type on either side. Story 10-9g: a type whose row says `no_sens_raise` (jolt) is never
-// raised: `searched`, not `none`, its value unchanged. Uses a
-// local analysis cache. One result per block.
+// that type on either side. Story 10-9q: every type is searched (a ticked type is one the user
+// sees; 10-9c to 10-9l kept some out). Uses a local analysis cache. One result per block.
 std::vector<AutoSensResult> SearchAutoSensitivity(const std::vector<Block>& blocks, const std::vector<BoneTrack>& role_tracks,
                                                   const std::vector<int>& event_counts, const std::vector<int>& role_to_bone,
                                                   bool looping);

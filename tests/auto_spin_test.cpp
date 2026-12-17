@@ -116,18 +116,19 @@ Found Run(const std::vector<BoneTrack>& tracks, bool looping = false, double sen
 
 void TestWords()
 {
-    // Body's sideless type: two blocks, side B, "Spin" and "Spin End".
+    // Body's sideless type: two blocks, side B, "Spin" and "Spin Stop" (story 10-12e-3: Start & Stop, its default;
+    // "Spin End" before).
     CHECK(AutoCategoryOf(AutoType::Spin) == AutoCategory::Body);
     CHECK(std::string(AutoTypeLabel(AutoType::Spin)) == "Spin" && std::string(AutoTypeRow(AutoType::Spin).sound_word) == "spin");
     CHECK(AutoKindSideless(AutoKind::Spin) && AutoKindSideless(AutoKind::SpinEnd));
     CHECK(std::string(AutoKindSides(AutoKind::Spin)) == "B");
     CHECK(std::string(AutoKindWord(AutoKind::Spin)) == "spin" && std::string(AutoKindWord(AutoKind::SpinEnd)) == "spin_end");
-    CHECK(AutoMarkerName(AutoKind::Spin, 'L') == "Spin" && AutoMarkerName(AutoKind::SpinEnd, 'R') == "Spin End");
+    CHECK(AutoMarkerName(AutoKind::Spin, 'L') == "Spin" && AutoMarkerName(AutoKind::SpinEnd, 'R') == "Spin Stop");
     const std::vector<Block> b = SpinBlocks();
     CHECK(b.size() == 2);
     if (b.size() == 2) {
         CHECK(b[0].auto_type == "spin" && b[0].auto_side == 'B' && b[0].marker == "Spin");
-        CHECK(b[1].auto_type == "spin_end" && b[1].auto_side == 'B' && b[1].marker == "Spin End");
+        CHECK(b[1].auto_type == "spin_end" && b[1].auto_side == 'B' && b[1].marker == "Spin Stop");
     }
     CHECK(AutoKindRow(AutoKind::Spin).degrees && AutoKindRow(AutoKind::SpinEnd).degrees);
     // The sensitivity divides the sweep only.
@@ -159,14 +160,14 @@ void TestTurns()
         CHECK(Run(tr).start.empty());
         const Found f = Run(tr, false, 100.0);
         CHECK(f.start.size() == 1 && f.end.size() == 1);
-        // Review 10-9f: Detect's search never raises a silent Spin block (a 30 deg twist stays none);
-        // the block counts as searched (review 10-9g), so Detect is not lit for it.
+        // Story 10-9q: Detect's search raises a silent Spin block as any type's (the 30 deg turn
+        // at 80 %).
         const std::vector<Block> blocks = SpinBlocks();
         std::vector<int>         role_to_bone(static_cast<size_t>(Role::Count), 0);
         const std::vector<AutoSensResult> r =
             SearchAutoSensitivity(blocks, tr, std::vector<int>(blocks.size(), 0), role_to_bone, false);
         CHECK(r.size() == blocks.size());
-        for (const AutoSensResult& x : r) CHECK(x.searched && !x.raised && x.sens == kAutoDefaultSens);
+        for (const AutoSensResult& x : r) CHECK(x.searched && x.raised && !x.none && x.sens == 80.0);
     }
     // A sudden turn (90 deg/s from 1 s to 2 s, no easing): the markers sit on the turn's start and
     // end, not 80 ms out where the smoothed rate passes 5 deg/s.
@@ -209,6 +210,31 @@ void TestTurns()
         const Found f = Run(TurningRig([](double t) { return 90.0 * t; }, 1.0));
         CHECK(f.start.size() == 1 && f.end.size() == 1);
         if (f.start.size() == 1 && f.end.size() == 1) CHECK(f.start[0] == 0.0 && std::fabs(f.end[0] - 1.0) < 1e-9);
+    }
+}
+
+// Story 10-12e-3: Marker at Peak / Start / Start & Stop (the default: Spin and Spin Stop, as
+// before). Peak: one Spin where the hips turn fastest (an eased turn: its middle); Start: Spin only.
+void TestModes()
+{
+    const std::vector<BoneTrack> rt = TurningRig(Turn(0.5, 1.0, 180.0), 2.5);
+    auto run = [&](AutoMarkAt m) {
+        AutoSettings s;
+        s.type[static_cast<int>(AutoType::Spin)].on = true;
+        SetAutoMarkAt(AutoType::Spin, m, s);
+        std::vector<std::pair<std::string, double>> out;
+        for (const Event& e : DetectAutoEvents(AutoBlocks(s), rt, nullptr, false)) out.push_back({e.marker, e.time_s});
+        return out;
+    };
+    const auto both = run(AutoMarkAt::StartStop), start = run(AutoMarkAt::Start), peak = run(AutoMarkAt::Peak);
+    const Found f = Run(rt);
+    CHECK(both.size() == 2 && start.size() == 1 && peak.size() == 1 && f.start.size() == 1 && f.end.size() == 1);
+    if (both.size() == 2 && start.size() == 1 && peak.size() == 1 && f.start.size() == 1 && f.end.size() == 1) {
+        CHECK(both[0].first == "Spin" && both[0].second == f.start[0] && both[1].first == "Spin Stop" &&
+              both[1].second == f.end[0]);
+        CHECK(start[0].first == "Spin" && start[0].second == f.start[0]);
+        CHECK(peak[0].first == "Spin" && peak[0].second > f.start[0] && peak[0].second < f.end[0]);
+        CHECK(std::fabs(peak[0].second - 1.0) < 0.05);  // the eased turn's fastest point
     }
 }
 
@@ -280,6 +306,7 @@ int main()
 {
     TestWords();
     TestTurns();
+    TestModes();
     TestLoop();
     TestMissing();
     TestLanes();

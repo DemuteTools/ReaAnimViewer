@@ -21,12 +21,14 @@
 #ifdef _WIN32
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include "scene.h"
+#include "up_axis.h"
 
 namespace rav {
 
@@ -85,10 +87,16 @@ struct CpuAsset {
     std::vector<CpuMaterial>    materials;      // never empty; every materialIdx in range
     SceneSkeleton               skeleton;
     std::vector<SceneAnimation> animations;
-    glm::mat4                   modelRoot{1.0f};
-    glm::vec3                   aabbMin{0.0f};  // posed bounds when animated (Epic 9)
+    glm::mat4                   modelRoot{1.0f};  // the Up axis rotation (identity = as loaded)
+    glm::vec3                   aabbMin{0.0f};  // posed bounds when animated (Epic 9), after modelRoot
     glm::vec3                   aabbMax{0.0f};
     float                       metersPerUnit = 1.0f;
+
+    // The Up axis (up_axis.h): the setting the load used, what Auto found on the rest pose, and
+    // the rotation applied (modelRoot), for the Skeleton & roles window.
+    UpAxisChoice                up_choice   = UpAxisChoice::Auto;
+    UpAxisGuess                 up_guess    = UpAxisGuess::None;
+    UpAxisRotation              up_rotation = UpAxisRotation::None;
 
     // Facts behind the user notices (LoadResult::notices), set by LoadCpuAsset.
     bool no_animation       = false;  // the file has no animation
@@ -111,11 +119,17 @@ struct CpuLoadResult {
 // Logs texture warnings like LoadAsset, but no user notice (LoadAsset builds those).
 CpuLoadResult LoadCpuAsset(const std::string& path);
 
-// Story 10-8o: opt-in load options (tools only; the plugin uses the defaults above).
+// Story 10-8o: opt-in load options.
 struct CpuLoadOptions {
     // Keep a scene with no mesh that has a skeleton and an animation (an animation-only
-    // export): the asset then has no mesh. Off: such a file is refused ("No mesh").
+    // export): the asset then has no mesh. Off: such a file is refused ("No mesh"). Tools only.
     bool allow_no_mesh = false;
+    // The Up axis setting: up_axis_for (when set) is asked with the skeleton's bone names (the
+    // plugin reads roles.txt: asset_cache.h PluginCpuLoadOptions); else `up_axis`. The Auto
+    // guess finds the Head and the feet from the bone names (GuessRoleMapping), never from
+    // roles.txt, so a parse depends only on the file and this setting.
+    UpAxisChoice up_axis = UpAxisChoice::Auto;
+    std::function<UpAxisChoice(const std::vector<std::string>& bone_names)> up_axis_for;
 };
 CpuLoadResult LoadCpuAsset(const std::string& path, const CpuLoadOptions& options);
 

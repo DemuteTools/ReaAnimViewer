@@ -274,7 +274,7 @@ void AddLine(SoundReport& rep, ReportKind kind, const std::string& text, const s
     rep.lines.push_back(l);
 }
 
-// 13-13: the track at the end of a track path (SoundTrackPath; nullptr when empty), found or
+// 13-13: the track at the end of a track path (SoundTemplatePath; nullptr when empty), found or
 // made once per gesture (g_tracks). Call only once the sound's source resolved (no empty track for
 // a missing file or item). A track that cannot be made is reported once a gesture.
 MediaTrack* SwitchTrackFor(const std::vector<TrackStep>& path, SoundReport& rep, const std::string& node,
@@ -516,11 +516,11 @@ struct SyncRun {
 };
 
 // 13-35: the tag's Library prints and what RAV wrote, stamped from the store now (the item as it is).
-void StampPlaced(MediaItem* it, const SoundLibrary& lib, const std::string& node, int variation)
+void StampPlaced(MediaItem* it, const SoundStore& store, const SoundLibrary& lib, const std::string& node, int variation)
 {
     PlacedTag tag;
     if (!it || !ReadPlacedTag(it, &tag)) return;
-    tag.lib = PathPrints(lib, node, variation);
+    tag.lib = PathPrints(store, lib, node, variation);
     tag.va = variation;
     tag.has_wr = true;
     tag.wr = ReadPlacedWritten(it);
@@ -550,12 +550,14 @@ void SyncMovedFollow(MediaItem* it, double was_pos)
     GetSetMediaItemInfo_String(it, kFollowStoreKey, &text[0], true);
 }
 
-// 13-35: a placed item a Sync touches: its tag behind on a node of the run's scope.
+// 13-35: a placed item a Sync touches: its tag behind on a node of the run's scope. 13-35b: never a reshaped one (a
+// structure change: Sync would place it from a stale shape; Populate places it again).
 bool InSyncScope(MediaItem* it, const SoundStore& store, const SyncRun& run, PlacedTag* tag_out = nullptr)
 {
     PlacedTag tag;
     if (!it || !ReadPlacedTag(it, &tag) || tag.own != Ownership::Populated) return false;
     if (tag_out) *tag_out = tag;
+    if (ReshapeOf(tag, store).kind != Reshape::None) return false;
     for (const std::string& b : BehindNodes(tag, store))
         if (run.scope.count(b)) return true;
     return false;
@@ -627,26 +629,25 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
     std::map<std::string, bool>            file_missing;  // File Sound uid -> its file is gone
     std::map<std::string, FileSoundTarget> file_targets;  // File Sound uid -> where it is placed from
     std::map<std::string, std::string>     file_why;      // File Sound uid -> why it cannot be placed
-    // 13-13 / 13-16: a Sound's track path: its Switch path (layout not Off), then its Blend layer
-    // track (every layout); empty = its usual track (outside any Blend, no Switch path). Its track is
-    // found or made once per gesture, once its source resolved (SwitchTrackFor).
-    const TrackLayout layout = TrackLayoutOf(store);
-    const std::string sep = TrackSeparatorOf(store);  // 13-17 N4
+    // 13-39: a Sound's track path: its library's Track template (the tree order when none is stored) under
+    // its Lands in; empty = its usual track (no level gives it a value). Its track is found or made once per
+    // gesture, once its source resolved (SwitchTrackFor).
     struct SoundTracks {
         std::vector<TrackStep> path;
         bool                   in_blend = false;
     };
-    std::map<std::string, SoundTracks> track_paths;  // library uid + Sound uid -> its path
+    std::map<std::string, SoundTracks>              track_paths;  // library uid + Sound uid -> its path
+    std::map<std::string, std::vector<std::string>> templates;    // library uid -> its Track template, read once
     auto switch_path_for = [&](const SoundLibrary& L, const SoundNode& n) -> const SoundTracks& {
         const std::string key = L.uid + "/" + n.uid;
         auto              hit = track_paths.find(key);
         if (hit == track_paths.end()) {
             SoundTracks st;
             if (L.attached) return track_paths.emplace(key, st).first->second;  // 13-68 v2: its sources' own tracks
-            const BlendLayer layer = LayerOf(L, n.uid);
-            st.in_blend = layer.in_blend;
-            st.path = SoundTrackPath(layout == TrackLayout::Off ? std::vector<SwitchStep>() : SwitchPathOf(store, L, n.uid),
-                                     layer, layout, EffectiveLandsIn(L, n.uid), L.uid, L.name, sep);
+            st.in_blend = LayerOf(L, n.uid).in_blend;
+            auto tpl = templates.find(L.uid);
+            if (tpl == templates.end()) tpl = templates.emplace(L.uid, TrackTemplateOf(store, L)).first;
+            st.path = SoundTemplatePath(store, L, n.uid, tpl->second);
             hit = track_paths.emplace(key, st).first;
         }
         return hit->second;
@@ -764,7 +765,7 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
         // P10: the draw.
         st.lib = lib;
         st.at = at;
-        const std::vector<SoundDraw> prev = ev->draws;
+        std::vector<SoundDraw> prev = ev->draws;
         EventDraw ed;
         ed.rid = rid;
         ed.t = ev->t;
@@ -780,13 +781,45 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
         };
         ValueLayers layers = ea.layers;
         if (const auto ro = role_of.find(rid); ro != role_of.end()) layers.role = ro->second;  // 13-23: picks the part
+        // 13-35 fix: a Sync keeps the draw that plays. Its stored draws, each Random's child and each Sound's variation
+        // read from what is placed (a record drawn again apart from its sounds is repaired: SyncKeptDraws), every pick
+        // kept as is (read as by hand: avoid repeat never draws it again) unless no longer on.
+        std::vector<SoundDraw> sync_prev;
+        if (o.sync) {
+            std::vector<double> pass_t;
+            for (const FollowPass& fp : e.passes) pass_t.push_back(fp.project_t);
+            std::vector<PlacedPick> main;
+            for (const SoundPlacement& p : ev->placed) {
+                if (p.own != Ownership::Populated) continue;
+                MediaItem* it = FindItemByGuid(p.item_guid);
+                if (!it) continue;
+                PlacedTag tag;
+                const bool has_tag = ReadPlacedTag(it, &tag);
+                if (pass_draws) {  // New variation per pass: the event's own draw is what its first pass plays
+                    double anchor = 0.0, sync = 0.0;
+                    PlacedPileAnchor(it, &anchor, &sync);
+                    const int x = NearestPassOfItem(pass_t, anchor, sync, BlendOffsetMs(*lib, p.node, layers.role));
+                    if (x < 0 || static_cast<size_t>(x) >= e.passes.size() || e.passes[static_cast<size_t>(x)].id != 0) continue;
+                }
+                main.push_back(PlacedPick{p.node, p.variation, has_tag ? tag.pt : std::string()});
+            }
+            prev = SyncKeptDraws(*lib, ev->draws, main);
+            sync_prev = prev;
+            for (SoundDraw& d : sync_prev)
+                if (!ParsePassDrawKey(d.node, nullptr, nullptr)) d.hand = true;  // this draw's only, never recorded
+            ed.prev = &sync_prev;
+        }
         const Resolution res = ResolveEvent(store, *lib, layers, MakeDrawHooks(st, ed, is_missing));
         std::vector<SoundDraw> draws = ed.out;
-        for (const SoundDraw& d : prev) {  // a hand pick on a branch not walked now is kept
-            bool have = false;
-            for (const SoundDraw& x : draws)
-                if (x.node == d.node) have = true;
-            if (!have && d.hand) draws.push_back(d);
+        if (o.sync) {
+            draws = SyncRecordDraws(prev, ed.out);  // what plays, and what the Sync drew again (hand flags as stored)
+        } else {
+            for (const SoundDraw& d : prev) {  // a hand pick on a branch not walked now is kept
+                bool have = false;
+                for (const SoundDraw& x : draws)
+                    if (x.node == d.node) have = true;
+                if (!have && d.hand) draws.push_back(d);
+            }
         }
         if (!o.fill_passes) {  // 13-56 review: a fill keeps the event's draw as it is
             // 13-59: the loop passes' own picks are kept (those drawn below replace theirs). Review: only
@@ -1102,7 +1135,7 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
                 t.has_anchor = true;
                 t.ao = GetMediaItemInfo_Value(one.it, "D_POSITION") - at;
                 t.sy = sync;
-                t.lib = PathPrints(*lib, kd.node, v);
+                t.lib = PathPrints(store, *lib, kd.node, v);
                 t.va = v;
                 t.has_wr = true;
                 t.wr = wr;
@@ -1136,7 +1169,17 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
                 if (!o.fill_passes)  // 13-35: a placement older than the prints: stamped as it plays now (Sync then follows it)
                     for (MediaItem* it : kept_items) {
                         PlacedTag tag;
-                        if (ReadPlacedTag(it, &tag) && tag.lib.empty()) StampPlaced(it, *lib, kd.node, kd.variation);
+                        if (!ReadPlacedTag(it, &tag)) continue;
+                        if (tag.lib.empty()) {
+                            StampPlaced(it, store, *lib, kd.node, kd.variation);
+                        } else if (AdoptStructure(tag.lib, PathPrints(store, *lib, kd.node, tag.va))) {
+                            // 13-35b: Populate kept it where the Library's structure now puts it: its path and structure
+                            // prints are the current ones (the reshaped mark clears), its settings stay as placed.
+                            tag.kept.erase(std::remove_if(tag.kept.begin(), tag.kept.end(),
+                                                          [](const std::string& k) { return k.compare(0, 4, "lib=") == 0; }),
+                                           tag.kept.end());
+                            WritePlacedTag(it, tag);
+                        }
                     }
                 CrossfadeAsButted as_butted(kept_items);
                 for (MediaItem* it : kept_items) FixLaneOverlap(nullptr, it);
@@ -1151,7 +1194,7 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
                     if (!tagged) continue;
                     // 13-35: the Library's volume is on it now: the prints that only changed their volume take it, and
                     // what RAV wrote follows (a hand edit of its volume stays one).
-                    KeptTagAfterVolume(tag, PathPrints(*lib, kd.node, tag.va), vol_was, kv.vol);
+                    KeptTagAfterVolume(tag, PathPrints(store, *lib, kd.node, tag.va), vol_was, kv.vol);
                     tag.has_g = true;
                     tag.g = kv.g;
                     tag.pi = kv.pi;
@@ -1306,7 +1349,7 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
                 const int sync_old_var = old.variation;
                 r = ReplacePlacement(nullptr, old.item_guid, req);
                 if (o.sync && r.ok) {
-                    for (size_t k = 0; k < r.items.size(); ++k) StampPlaced(r.items[k], *lib, n->uid, s.variation);
+                    for (size_t k = 0; k < r.items.size(); ++k) StampPlaced(r.items[k], store, *lib, n->uid, s.variation);
                     if (sync_hand.Any() && !sync_over && !r.items.empty()) {  // Keep: the user's volume (relative), fades, length stay
                         if (sync_hand.vol && sync_has_ratio)
                             for (MediaItem* it : r.items) SetPlacedVolume(it, GetMediaItemInfo_Value(it, "D_VOL") * sync_ratio);
@@ -1377,7 +1420,7 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
                     (*g_items)[GuidKey(r.item_guids[k])] = r.items[k];
             CheckOwners(r.item_guids, guid, rep, n->uid, e.t);
             if (!o.sync)  // 13-35: what the Library looked like (a Sync stamped them before its kept edits)
-                for (size_t k = 0; k < r.items.size(); ++k) StampPlaced(r.items[k], *lib, n->uid, s.variation);
+                for (size_t k = 0; k < r.items.size(); ++k) StampPlaced(r.items[k], store, *lib, n->uid, s.variation);
             for (size_t k = 0; k < r.item_guids.size(); ++k) {
                 SoundPlacement p;
                 p.item_guid = r.item_guids[k];
@@ -1886,6 +1929,25 @@ SoundReport SyncPlacedSounds(const SyncPlacedRequest& request, SyncCounts* count
                 ModifySoundStore(nullptr, nullptr, [rule](SoundStore& st) { return SetHandEditRule(st, rule); });
             }
             const SoundStore store = GetSoundStore(nullptr);
+            std::map<std::string, std::vector<int>> carried;  // a redraw avoids repeating across the items
+            // 13-35b: the items holding a reshaped sound in scope: the usual Populate (a new draw), in this undo point.
+            std::set<std::string> again;
+            {
+                std::vector<MediaItem*> items;
+                for (const std::string& g : request.populate)
+                    if (MediaItem* it = FindItemByGuid(g))
+                        if (RavTakeOf(it) && again.insert(GuidKey(g)).second) items.push_back(it);
+                items = ByPosition(items);
+                PopOpts p;
+                p.report_replaced = false;
+                p.carry = &carried;
+                for (size_t k = 0; k < items.size(); ++k) {
+                    busy.Item(static_cast<int>(k), static_cast<int>(items.size()));
+                    PopulateOne(items[k], store, p, rep, nullptr);
+                    ++c.repopulated;
+                }
+                if (!items.empty()) RefreshRavTrackNames(nullptr);  // 13-17 N3, as a Populate
+            }
             SyncRun          run;
             run.scope.insert(request.scope.begin(), request.scope.end());
             for (const auto& kv : request.overwrite) run.overwrite[GuidKey(kv.first)] = kv.second;
@@ -1894,12 +1956,11 @@ SoundReport SyncPlacedSounds(const SyncPlacedRequest& request, SyncCounts* count
             o.sync = &run;
             o.report_replaced = false;
             o.only_populated = true;
-            std::map<std::string, std::vector<int>> carried;  // a redraw avoids repeating across the items
             o.carry = &carried;
             std::vector<MediaItem*> items;
             for (const std::string& g : request.owners)
                 if (MediaItem* it = FindItemByGuid(g))
-                    if (RavTakeOf(it)) items.push_back(it);
+                    if (RavTakeOf(it) && !again.count(GuidKey(g))) items.push_back(it);
             items = ByPosition(items);
             for (size_t k = 0; k < items.size(); ++k) {
                 busy.Item(static_cast<int>(k), static_cast<int>(items.size()));

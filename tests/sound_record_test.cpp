@@ -138,7 +138,7 @@ bool SameStore(const SoundStore& a, const SoundStore& b)
         const SoundLibrary &l = a.libraries[i], &m = b.libraries[i];
         if (l.uid != m.uid || l.name != m.name || l.color != m.color || l.root != m.root || l.user != m.user ||
             l.ravlib_path != m.ravlib_path || l.kept != m.kept || l.kept_lines != m.kept_lines ||
-            l.nodes.size() != m.nodes.size())
+            l.overlaps_beside != m.overlaps_beside || l.nodes.size() != m.nodes.size())
             return false;
         for (size_t j = 0; j < l.nodes.size(); ++j)
             if (!SameNode(l.nodes[j], m.nodes[j])) return false;
@@ -478,6 +478,7 @@ int main()
             p1.zones = 0x0000ffffu;
             p1.level = 0x80000000u;
             p1.on = false;
+            p1.st = 0x12345678u;  // 13-35b: its structure print
             PlacedTag::NodePrint p2;
             p2.node = "root000000000001";
             a.lib = {p1, p2};
@@ -498,6 +499,21 @@ int main()
                   b.wr.vol == 0.5 && b.wr.fade_in == 0.001 && b.wr.fade_out == 0.04 && b.wr.in_shape == 1 &&
                   b.wr.out_shape == 6 && b.wr.in_dir == -0.25 && b.wr.out_dir == 0.75 && b.wr.length == 1.5);
             CHECK(SerializePlacedTag(b) == at);
+            CHECK(b.lib[0].st == 0x12345678u && b.lib[1].st == 0u);
+            // 13-35b: an older tag (8 fields a print, no st) reads with st 0 (unknown).
+            {
+                std::string  old = at;
+                const size_t k = old.find("/12345678");  // p1's st
+                CHECK(k != std::string::npos);
+                if (k != std::string::npos) {
+                    old.erase(k, 9);
+                    const size_t k2 = old.rfind("/00000000", old.find(' ', old.find("root000000000001")));  // p2's st
+                    if (k2 != std::string::npos) old.erase(k2, 9);
+                    PlacedTag o;
+                    CHECK(ParsePlacedTag(old, &o) && o.lib.size() == 2 && o.lib[0].st == 0u && o.lib[0] == p1 && o.lib[1] == p2 &&
+                          o.kept == b.kept);
+                }
+            }
             CHECK(SerializePlacedTag(t).find("lib=") == std::string::npos && SerializePlacedTag(t).find("wr=") == std::string::npos);
             // A print that does not read is kept as an unknown field (written back as read).
             PlacedTag bad;
@@ -1035,6 +1051,56 @@ int main()
         if (p.link_bases.size() == 1) CHECK(p.link_bases[0].uid_map == b.uid_map && p.link_bases[0].text == b.text);
         SoundStore p2;
         CHECK(ParseSoundStore(SerializeSoundStore(p), &p2) && SerializeSoundStore(p2) == SerializeSoundStore(p));
+    }
+
+    // ---- 13-39 (T3): the Track template on the library line ---------------------------------------
+    {
+        SoundStore   s;
+        SoundLibrary l;
+        l.uid = "lib1";
+        l.name = "Footstep";
+        l.track_levels = {"c:FS Player, 1", "g:grp1", "end", "layer", "lib", "blend"};
+        s.libraries.push_back(l);
+        const std::string text = SerializeSoundStore(s);
+        CHECK(text.find(" tpl=c:FS%20Player%2C%201,g:grp1,end,layer,lib,blend") != std::string::npos);
+        SoundStore p;
+        CHECK(ParseSoundStore(text, &p) && p.libraries.size() == 1 && p.libraries[0].track_levels == l.track_levels);
+        // No template: no field.
+        SoundStore none;
+        none.libraries.push_back(SoundLibrary{});
+        none.libraries[0].uid = "x";
+        CHECK(SerializeSoundStore(none).find("tpl=") == std::string::npos);
+        // An unknown level word is dropped when read (a later version's level).
+        std::string later = text;
+        const size_t at = later.find("tpl=");
+        later.insert(at + 4, "spiral,g:,");
+        SoundStore q;
+        CHECK(ParseSoundStore(later, &q) && q.libraries.size() == 1 && q.libraries[0].track_levels == l.track_levels);
+    }
+
+    // ---- 13-39d (O1): Overlaps on the library line: `ovl=beside`, absent = Inside, any other value = Inside ----------
+    {
+        SoundStore   s;
+        SoundLibrary l;
+        l.uid = "lib1";
+        l.name = "Footstep";
+        l.track_levels = {"lib", "end"};
+        l.overlaps_beside = true;
+        s.libraries.push_back(l);
+        const std::string text = SerializeSoundStore(s);
+        CHECK(text.find(" ovl=beside") != std::string::npos);
+        SoundStore p;
+        CHECK(ParseSoundStore(text, &p) && p.libraries.size() == 1 && p.libraries[0].overlaps_beside);
+        CHECK(SerializeSoundStore(p) == text);
+        // Inside (the default): no field.
+        s.libraries[0].overlaps_beside = false;
+        CHECK(SerializeSoundStore(s).find("ovl=") == std::string::npos);
+        // An unknown value reads as Inside and is not kept.
+        std::string later = text;
+        later.replace(later.find("ovl=beside"), 10, "ovl=spiral");
+        SoundStore q;
+        CHECK(ParseSoundStore(later, &q) && q.libraries.size() == 1 && !q.libraries[0].overlaps_beside);
+        CHECK(SerializeSoundStore(q).find("ovl=") == std::string::npos);
     }
 
     if (g_fails) {

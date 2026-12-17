@@ -21,6 +21,7 @@
 
 #include <imgui.h>
 
+#include "asset_cache.h"  // EvictCpuAssetsOfSkeleton: an Up axis change reloads the rig
 #include "auto_detect.h"
 #include "auto_types.h"  // story 10-9-0: the types' and kinds' rows
 #include "auto_type_picker.h"  // story 10-10e: common types, search, presets
@@ -32,7 +33,7 @@
 #include "item_rules.h"
 #include "library_icons.h"  // 13-14: the tool glyphs (ToolIcon)
 #include "preset_menu_model.h"
-#include "rav_features.h"  // release 0.4.0: kWithSounds (no sound section in Tagging without it)
+#include "rav_features.h"  // release: kWithSounds (no sound section in Tagging without it)
 #include "preset_store.h"
 #include "reaper_api.h"
 #include "rule_record.h"
@@ -2578,6 +2579,50 @@ void RolesChange(const std::string& key, RoleChangeKind kind, const std::string&
     });
 }
 
+// The Up axis of the skeleton (up_axis.h), written after the frame to roles.txt; its parses are
+// dropped, so the viewer and this view load the rig again (upright, re-framed, re-detected).
+void RolesSetUpAxis(UpAxisChoice choice)
+{
+    const std::vector<std::string> names = g_roles_names;
+    Later([choice, names]() {
+        std::string err;
+        const bool  ok = SetUpAxis(RulesResourceRoot(), names, choice, &err);
+        if (ok) EvictCpuAssetsOfSkeleton(SkeletonKey(names));
+        if (RolesSameSkeleton(names)) {
+            if (ok) g_roles_err.clear();
+            else RolesFailed(err, "The Up axis could not be saved.");
+        }
+        RolesRefresh();
+    });
+}
+
+// The Up axis row: Auto (showing what it found), Y-up, Z-up.
+void RolesUpAxisRow(const TaggingModel& m, bool writable, float label_w)
+{
+    const std::string auto_label =
+        m.up_guess == UpAxisGuess::NoRoles
+            ? std::string("Auto (no head / feet found)")
+            : std::string("Auto (") + UpAxisRotationLabel(ResolveUpAxis(UpAxisChoice::Auto, m.up_guess)) + ")";
+    const char* preview = m.up_choice == UpAxisChoice::Y   ? "Y-up"
+                          : m.up_choice == UpAxisChoice::Z ? "Z-up"
+                                                           : auto_label.c_str();
+    const float x0 = ImGui::GetCursorPosX();
+    ImGui::AlignTextToFramePadding();
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::kMuted));
+    ImGui::TextUnformatted("Up axis");
+    ImGui::PopStyleColor();
+    ImGui::SameLine(x0 + label_w);
+    ImGui::BeginDisabled(!writable || !m.file_loaded);
+    if (ui::BeginComboStyled("##upaxis", preview, ui::Dp(140.0f))) {
+        struct Opt { UpAxisChoice c; const char* label; };
+        const Opt opts[] = {{UpAxisChoice::Auto, auto_label.c_str()}, {UpAxisChoice::Y, "Y-up"}, {UpAxisChoice::Z, "Z-up"}};
+        for (const Opt& o : opts)
+            if (ImGui::Selectable(o.label, m.up_choice == o.c) && m.up_choice != o.c) RolesSetUpAxis(o.c);
+        ui::EndComboStyled();
+    }
+    ImGui::EndDisabled();
+}
+
 // Story 10-3e -- + Role: a new role from the typed name.
 void RolesCreate(const std::string& name)
 {
@@ -2949,6 +2994,10 @@ void RolesWindow(const TaggingModel& m)
             label_w = std::max(label_w, ImGui::CalcTextSize(l.c_str()).x);
         }
         label_w = std::min(label_w + ui::Dp(12.0f), std::max(ui::Dp(80.0f), inner_w * 0.45f));
+
+        // The skeleton's Up axis (per skeleton, in roles.txt like the roles).
+        RolesUpAxisRow(m, writable, label_w);
+        ImGui::Dummy(ImVec2(0.0f, ui::Dp(2.0f)));
         const float src_w = ImGui::CalcTextSize("auto").x + ui::Dp(10.0f);
         const float x_w = fh;  // the ✕ column (empty on built-in and foreign rows)
         const char* group = nullptr;
@@ -3822,7 +3871,7 @@ void DrawEventInspector(const TaggingModel& m, const ItemRules& rules, const Sho
     EventActionButton(m, e, act.c_str(), nullptr);
     ImGui::SameLine();
     EventGoButton(m, e, "Go to event##evgo");
-    // Epic 13 (D20): the event's sounds (13-8). Release 0.4.0: only with the sound library.
+    // Epic 13 (D20): the event's sounds (13-8). Release: only with the sound library.
     if constexpr (kWithSounds) DrawEventSoundSection(SoundContextOf(m, rules, e.block), e);
 }
 
@@ -3874,6 +3923,15 @@ void SyncAutoSettings(const TaggingModel& m)
         if (AutoTypeRow(static_cast<AutoType>(t)).start_option && cur.type[t].on &&
             (!g_auto_seen.type[t].on || cur.at_start[t] != g_auto_seen.at_start[t]))
             g_auto_ui.at_start[t] = cur.at_start[t];
+    // Story 10-12e: Start & Stop, as Peak / Start.
+    for (int t = 0; t < kAutoTypeCount; ++t)
+        if (AutoTypeRow(static_cast<AutoType>(t)).stop_option && cur.type[t].on &&
+            (!g_auto_seen.type[t].on || cur.with_stop[t] != g_auto_seen.with_stop[t]))
+            g_auto_ui.with_stop[t] = cur.with_stop[t];
+    // Story 10-9o: Punch at its Stop or its Peak, as the steps' mode.
+    const int pu = static_cast<int>(AutoType::Punch);
+    if (cur.type[pu].on && (!g_auto_seen.type[pu].on || cur.punch_peak != g_auto_seen.punch_peak))
+        g_auto_ui.punch_peak = cur.punch_peak;
     g_auto_seen = cur;
 }
 
@@ -4107,7 +4165,7 @@ int CompactRowCount(AutoType t, bool split, size_t n_rows)
     if (t == AutoType::Step) ++n;
     if (row.part_split) ++n;
     if (t == AutoType::Slide || t == AutoType::Pivot) ++n;
-    if (row.start_option) ++n;
+    if (!AutoMarkAtOptions(t).empty()) ++n;  // story 10-12e-3: the Marker at row
     if (t == AutoType::HandPivot) ++n;
     return n;
 }
@@ -4319,14 +4377,50 @@ void DrawStripTypeBody(const TaggingModel& m, const ItemRules& rules, AutoType t
                         "holds longest.");
         }
     }
-    if (row.start_option) {
-        // Story 10-9c (10-9j: the scuffs too): the marker at the motion's fastest point, or where it starts.
-        static const char* const kStartModes[] = {"Peak", "Start"};
+    // Story 10-12e-3: one "Marker at" component for every card: the options its type row offers
+    // (AutoMarkAtOptions: Stop for Punch, Peak / Start, Start & Stop), in a fixed order.
+    if (const std::vector<AutoMarkAt> opts = AutoMarkAtOptions(t); !opts.empty()) {
+        const char* labels[kAutoMarkAtCount] = {};
+        std::string tip;
+        int         sel = 0;
+        const AutoMarkAt cur = AutoMarkAtOf(t, g_auto_ui);
+        const bool       blow = AutoTypeRow(t).stop_mark;  // Punch: a blow's words
+        // The marker the Stop names: the first Start kind the current settings make (Slide Heel in
+        // Each part).
+        std::string word = AutoKindRow(AutoKindsOf(t).front()).marker;
+        {
+            AutoSettings only = g_auto_ui;
+            for (int i = 0; i < kAutoTypeCount; ++i) only.type[i].on = i == ti;
+            SetAutoMarkAt(t, AutoMarkAt::StartStop, only);
+            AutoKind k;
+            const std::vector<Block> made = AutoBlocks(only);
+            if (!made.empty() && AutoBlockKind(made.front(), &k, nullptr)) word = AutoKindRow(k).marker;
+        }
+        for (size_t i = 0; i < opts.size(); ++i) {
+            labels[i] = AutoMarkAtLabel(opts[i]);
+            if (opts[i] == cur) sel = static_cast<int>(i);
+            if (!tip.empty()) tip += "\n";
+            switch (opts[i]) {
+            case AutoMarkAt::Stop:
+                tip += "Stop: the marker where the arm stops (full extension, or the contact).";
+                break;
+            case AutoMarkAt::Peak:
+                tip += blow ? "Peak: where the hand is fastest (a whoosh)."
+                            : "Peak: the marker where the motion is fastest.";
+                break;
+            case AutoMarkAt::Start: tip += blow ? "Start: where the motion starts." : "Start: where it starts."; break;
+            case AutoMarkAt::StartStop:
+                tip += std::string("Start & Stop: where it starts, and \"") + word +
+                       " Stop\" where it ends (a sound of its own).";
+                break;
+            }
+        }
         ui::LabelRow("Marker at", ui::Dp(90.0f), lcol);
-        int               sel = g_auto_ui.at_start[ti] ? 1 : 0;
         const std::string id = std::string("##startmode") + std::to_string(ti);
-        if (ui::Segmented(id.c_str(), kStartModes, 2, &sel)) g_auto_ui.at_start[ti] = sel == 1;
-        ui::ItemTip("Peak: the marker where the motion is fastest.\nStart: where it starts.");
+        if (ui::Segmented(id.c_str(), labels, static_cast<int>(opts.size()), &sel) && sel >= 0 &&
+            sel < static_cast<int>(opts.size()))
+            SetAutoMarkAt(t, opts[static_cast<size_t>(sel)], g_auto_ui);
+        ui::ItemTip("%s", tip.c_str());
     }
     if (t == AutoType::HandPivot) {
         // Story 10-8e: on, only a hand that came to rest with a grab pivots.
@@ -4357,7 +4451,7 @@ void DrawStripEmpty(float inner_h)
 // width is that less its 8 px padding each side): the strip's height and its rows use this one value.
 float StripSoundRowHeight()
 {
-    if (!kWithSounds || GetSoundStore(nullptr).libraries.empty()) return 0.0f;  // release 0.4.0: no Sound row without the sounds
+    if (!kWithSounds || GetSoundStore(nullptr).libraries.empty()) return 0.0f;  // release: no Sound row without the sounds
     const ImGuiStyle& st = ImGui::GetStyle();
     const float       fh = ImGui::GetFrameHeight();
     const bool        narrow = ImGui::GetContentRegionAvail().x - 2.0f * ui::Dp(8.0f) <
@@ -4481,7 +4575,7 @@ void DrawStripEvent(const TaggingModel& m, const ItemRules& rules, const ShownEv
         std::string hint = f.hint;
         hint += std::string(" < ") + AutoTypeLabel(t) + " shows the type's settings.";
         ui::ClampedText(hint.c_str(), ui::kMuted, 2);
-        // Epic 13 (D20): the event's own sounds (13-8), below (the strip scrolls to them). Release 0.4.0: with the sounds only.
+        // Epic 13 (D20): the event's own sounds (13-8), below (the strip scrolls to them). Release: with the sounds only.
         if constexpr (kWithSounds) DrawEventSoundSection(SoundContextOf(m, rules, e.block), e);
     }
     ImGui::EndChild();
@@ -4530,7 +4624,7 @@ void DrawAutoStrip(const TaggingModel& m, const ItemRules& rules, float strip_h,
             DrawStripEmpty(inner_h);
         }
         // The Sound row, pinned at the bottom of the strip (the same place for every type and event).
-        if (!keys.empty() && sound_h > 0.0f) {
+        if (kWithSounds && !keys.empty() && sound_h > 0.0f) {
             ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), ui::Dp(6.0f) + inner_h - sound_h));
             if (!sound_on) ImGui::BeginDisabled();
             DrawAutoSoundRow(m.item, rules, keys);
@@ -5014,7 +5108,7 @@ void DrawInspector(const ItemRules& rules)
     if (IsAutoBlock(blk)) {
         ImGui::Dummy(ImVec2(0.0f, ui::Dp(2.0f)));
         ui::SubText("A Smart Detection row: its type's settings are in the Smart Detection tab.");
-        if constexpr (kWithSounds) DrawRuleSoundSection(SoundContextOf(GetTaggingModel(), rules, b));  // release 0.4.0
+        if constexpr (kWithSounds) DrawRuleSoundSection(SoundContextOf(GetTaggingModel(), rules, b));  // release: with the sounds only
         return;
     }
 
@@ -5119,8 +5213,8 @@ void DrawInspector(const ItemRules& rules)
             ui::ItemTipText(t.tip);
         }
     }
-    // Epic 13 (D20): the rule's sound library (13-8). Release 0.4.0: only with the sound library.
-    if constexpr (kWithSounds) DrawRuleSoundSection(SoundContextOf(GetTaggingModel(), rules, b));
+    // Epic 13 (D20): the rule's sound library (13-8).
+    if constexpr (kWithSounds) DrawRuleSoundSection(SoundContextOf(GetTaggingModel(), rules, b));  // release: with the sounds only
 }
 
 // ---- Story 13-26: Clear item data ------------------------------------------------------------------
@@ -5222,7 +5316,6 @@ void DrawClearItemRow(const TaggingModel& m)
             }
         }
         if (busy || nothing) ImGui::EndDisabled();
-        // Release 0.4.0: without the sound library, Clear keeps the sounds (item_clear_plan.h): its texts do not name them.
         ui::ItemTipText(busy      ? "Populate is running."
                         : nothing ? (kWithSounds ? "Nothing to clear: this item and its linked copies have no rules, events, markers,\n"
                                                    "sound settings or sounds from RAV."
@@ -5644,7 +5737,6 @@ void DrawMoreButton(const TaggingModel& m, float side)
         ImGui::PushStyleColor(ImGuiCol_Text, ui::Col(ui::kWarn));
         if (ui::MenuEntry("Clear item data...", "1 undo step", false, !busy && !nothing)) ask_clear = true;
         ImGui::PopStyleColor();
-        // Release 0.4.0: without the sound library, Clear keeps the sounds (item_clear_plan.h): its texts do not name them.
         ui::ItemTipText(busy      ? "Populate is running."
                         : nothing ? (kWithSounds ? "Nothing to clear: this item and its linked copies have no rules, events, markers,\n"
                                                    "sound settings or sounds from RAV."
@@ -5680,7 +5772,7 @@ void DrawFooter(const TaggingModel& m, const ItemRules& rules)
     const int with_rules = m.sel_cancellable;
     // Epic 13 (D20, D9): while the sound footer shows, Populate is the one primary button and Commit a SolidButton.
     const TaggingSoundContext sound_ctx = SoundContextOf(m, rules, g_sel);
-    const bool                sound_footer = kWithSounds && SoundFooterVisible(sound_ctx);  // release 0.4.0: with the sounds only
+    const bool                sound_footer = kWithSounds && SoundFooterVisible(sound_ctx);  // release: with the sounds only
     // Line 1, the markers: Detect, Commit, Cancel.
     {
         const float w = ImGui::GetContentRegionAvail().x;
@@ -5756,7 +5848,7 @@ void DrawFooter(const TaggingModel& m, const ItemRules& rules)
         }
         // 13-26: Clear item data's outcome.
         if (!g_clear.note.empty() && g_clear.note_item == m.item) add(g_clear.note, ui::kMuted, 5);
-        if constexpr (kWithSounds) SoundStatusSegments(sound_ctx, &segs);  // release 0.4.0
+        if constexpr (kWithSounds) SoundStatusSegments(sound_ctx, &segs);  // release
         const float help_w = sound_footer ? ui::Dp(18.0f) + sp : 0.0f;
         const float more_w = fh;
         DrawStatusLine(segs, help_w + more_w + sp);
@@ -5851,7 +5943,7 @@ void DrawTaggingPanel(float x, float y, float w, float h)
             // Review 10-10f: the footer's height is computed (the separator's spacing, then its lines: three
             // with the sound footer, two without), so the first frame or the sound footer appearing never
             // pushes it under the panel's edge; last frame's measure only adds to it (same lines).
-            const float sound_rows = kWithSounds ? SoundFooterHeight(SoundContextOf(m, rules, g_sel)) : 0.0f;  // release 0.4.0
+            const float sound_rows = kWithSounds ? SoundFooterHeight(SoundContextOf(m, rules, g_sel)) : 0.0f;  // release
             const int   footer_lines = sound_rows > 0.0f ? 3 : 2;
             const float footer_calc = ImGui::GetStyle().ItemSpacing.y + 2.0f * ImGui::GetFrameHeightWithSpacing() + sound_rows;
             const float footer_h = std::max(footer_calc, g_footer_lines == footer_lines ? g_footer_h : 0.0f);
@@ -5872,7 +5964,7 @@ void DrawTaggingPanel(float x, float y, float w, float h)
     ImGui::End();
     ImGui::PopStyleColor(2);
     RunLater();
-    if constexpr (kWithSounds) {  // release 0.4.0: only with the sound library
+    if constexpr (kWithSounds) {  // release: only with the sound library
         DrawAssignWindow(m);  // 13-15b: the Sound assignment window, over the panel
         RunPickedSoundGestures();  // 13-8 fix: the sound menus' and the window's picks, after the widgets
     }

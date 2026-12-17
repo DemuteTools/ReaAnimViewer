@@ -176,9 +176,11 @@ void TestPhysics()
     CHECK(a.torso_missing.empty());
     for (int s = 0; s < 2; ++s) CHECK(a.whoosh_hand[s].present && a.whoosh_foot[s].present);
     const std::vector<PhysicsEvent> ev = WhooshEvents(a, p, false);
-    // One of each: the swing (L hand), the punch (R hand), the kick (L foot); the folded shank
-    // whips as fast but is no kick (up leg -> foot under 1 leg).
-    CHECK(Count(ev, PhysicsKind::Swing) == 1 && Count(ev, PhysicsKind::Punch) == 1 && Count(ev, PhysicsKind::Kick) == 1);
+    // The swing (L hand), the punch (R hand) and its own swing (story 10-9o, 2026-10-24: Swing
+    // and Punch are independent, a blow's whoosh is a swing too), the kick (L foot); the folded
+    // shank whips as fast but is no kick (up leg -> foot under 1 leg).
+    CHECK(Count(ev, PhysicsKind::Swing) == 2 && Count(ev, PhysicsKind::Punch) == 1 && Count(ev, PhysicsKind::Kick) == 1);
+    CHECK(Find(ev, PhysicsKind::Swing, 'R'));
     const PhysicsEvent* sw = Find(ev, PhysicsKind::Swing, 'L');
     const PhysicsEvent* pu = Find(ev, PhysicsKind::Punch, 'R');
     const PhysicsEvent* ki = Find(ev, PhysicsKind::Kick, 'L');
@@ -213,9 +215,9 @@ void TestPhysics()
     arcs.punch_radial_frac = 1.01;
     const std::vector<PhysicsEvent> ar = WhooshEvents(a, arcs, false);
     CHECK(Count(ar, PhysicsKind::Punch) == 0 && Count(ar, PhysicsKind::Swing) == 2);
-    // Story 10-9h: a punch is an extension (bent -> straight, along the shoulder -> hand line):
-    // strength = its extending speed's peak (0.55 m in 0.08 s, smoothstep: 1.5 x 0.55 / 0.08 =
-    // 10.3 m/s at most, along the line a little less).
+    // Story 10-9h: a punch is an extension (bent -> straight, along the shoulder -> hand line);
+    // story 10-9o: strength = the hand's peak speed relative to the torso (0.55 m in 0.08 s,
+    // smoothstep: 1.5 x 0.55 / 0.08 = 10.3 m/s at most).
     if (pu) CHECK(pu->strength > p.punch_speed && pu->strength < 10.4 / kLeg);
     // The arm must end straight: with the end reach above 1, none (the peak is a swing).
     PhysicsParams bent = p;
@@ -234,7 +236,8 @@ void TestPhysics()
         CHECK(da.whoosh_hand[1].rise.back() < p.punch_min_rise);
     }
     // Review 10-9h: the same thrust driven up (a climb's arm reaching for the next hold): no punch,
-    // and a punch again with the cap lifted (the rise is the only test it fails).
+    // and a punch again with the cap lifted (the rise is the only test it fails; story 10-9o: and
+    // the forward share, the hand moving up).
     {
         Body up;
         up.punch = up.punch_up = true;
@@ -243,13 +246,14 @@ void TestPhysics()
         CHECK(ua.whoosh_hand[1].rise.back() > p.punch_max_rise);
         PhysicsParams any_rise = p;
         any_rise.punch_max_rise = 1.0;
+        any_rise.punch_min_fwd = -2.0;
         CHECK(Count(WhooshEvents(ua, any_rise, false), PhysicsKind::Punch) == 1);
     }
     // A kick must be raised: with the minimum height at 2 leg, none.
     PhysicsParams low = p;
     low.kick_min_height = 2.0;
     CHECK(Count(WhooshEvents(a, low, false), PhysicsKind::Kick) == 0);
-    CHECK(WhooshSummary(a, ev) == "whooshes: kicks 1, swings 1, punches 1");
+    CHECK(WhooshSummary(a, ev) == "whooshes: kicks 1, swings 2, punches 1");
 
     // Review 10-9c: a running arm pump driving forward while the elbow opens is fast (a swing),
     // never a punch: its speed along the shoulder -> hand line stays far under the thrust's share
@@ -415,7 +419,7 @@ void TestDetect()
     const std::vector<Event>     ev = DetectAutoEvents(blocks, rt, &cache, false);
     std::vector<std::string>     names;
     for (const Event& e : ev) names.push_back(e.marker);
-    CHECK((names == std::vector<std::string>{"Swing L", "Punch R", "Kick Toe L"}));
+    CHECK((names == std::vector<std::string>{"Swing L", "Swing R", "Punch R", "Kick Toe L"}));  // 10-9o: the punch's swing too
     for (const Event& e : ev)
         if (e.marker == "Swing L") CHECK(std::fabs(e.time_s - 0.65) < 0.01 && e.strength > 7.0);
 
@@ -425,17 +429,97 @@ void TestDetect()
     for (const Event& e : DetectAutoEvents(sb, rt, &c2, false))
         if (e.marker == "Swing L") CHECK(e.time_s >= 0.5 && e.time_s < 0.6);
 
-    // Detect never raises a silent whoosh block (the right kick, the left punch...).
+    // Story 10-12e-3: Start & Stop: each swing and kick also where its motion ends (its run's end,
+    // the physics event's end_s), "Swing Stop L" / "Kick Stop L", one per Start marker.
+    {
+        AutoSettings ss = WhooshOn(true, false);
+        for (AutoType t : {AutoType::Kick, AutoType::Swing}) ss.with_stop[static_cast<int>(t)] = true;
+        const std::vector<Block> stb = AutoBlocks(ss);
+        const std::vector<Event> sev = DetectAutoEvents(stb, rt, nullptr, false);
+        const PhysicsParams      pp = AutoPhysicsParams(AutoType::Swing, 50.0, false);
+        const PhysicsAnalysis    pa = AnalyseMotion(rt, pp);
+        const std::vector<PhysicsEvent> phys = WhooshEvents(pa, pp, WhooshMark::Start);
+        int starts = 0, stops = 0, kicks = 0, kick_stops = 0;
+        for (const Event& e : sev) {
+            starts += e.marker == "Swing L";
+            kicks += e.marker == "Kick L";
+            if (e.marker == "Swing Stop L" || e.marker == "Kick Stop L") {
+                const bool kick = e.marker == "Kick Stop L";
+                (kick ? kick_stops : stops) += 1;
+                bool at_end = false;
+                for (const PhysicsEvent& q : phys)
+                    if (q.side == 'L' && q.kind == (kick ? PhysicsKind::Kick : PhysicsKind::Swing))
+                        at_end = at_end || std::fabs(q.end_s - e.time_s) < 1e-6;
+                CHECK(at_end);
+            }
+        }
+        CHECK(starts >= 1 && stops == starts && kicks >= 1 && kick_stops == kicks);
+        // The Start markers are the Start mode's (Start & Stop adds, never moves).
+        std::vector<double> a, b;
+        for (const Event& e : sev)
+            if (e.marker == "Swing L") a.push_back(e.time_s);
+        for (const Event& e : DetectAutoEvents(AutoBlocks(WhooshOn(true, false)), rt, nullptr, false))
+            if (e.marker == "Swing L") b.push_back(e.time_s);
+        CHECK(a == b);
+    }
+
+    // Story 10-12e-3, a loop: the left arm swings up and back down, the clip turned so the up
+    // swing starts just before the seam and peaks after it. Each Swing Stop sits at its run's end
+    // (the Peak event's end_s, wrapped into the clip), never on its Start marker.
+    {
+        Body lb;
+        lb.swing = true;
+        const std::vector<BoneTrack> base = MakeBody(lb);
+        const size_t                 i0 = static_cast<size_t>(0.3 * kRate), i1 = static_cast<size_t>(1.0 * kRate);
+        std::vector<size_t>          seq;
+        for (size_t i = i0; i <= i1; ++i) seq.push_back(i);
+        for (size_t i = i1; i-- > i0;) seq.push_back(i);  // back down; the last sample = the first
+        const size_t period = seq.size() - 1, rot = static_cast<size_t>(0.25 * kRate);  // up swing at 0.2 s
+        std::vector<BoneTrack> lt = base;
+        for (size_t r = 0; r < base.size(); ++r) {
+            if (base[r].pos.empty()) continue;
+            lt[r].pos.clear();
+            for (size_t k = 0; k <= period; ++k) lt[r].pos.push_back(base[r].pos[seq[(k + rot) % period]]);
+        }
+        const double T = static_cast<double>(period) / kRate;
+        AutoSettings ls;
+        ls.type[static_cast<int>(AutoType::Swing)].on = true;
+        SetAutoMarkAt(AutoType::Swing, AutoMarkAt::StartStop, ls);
+        const std::vector<Event> lev = DetectAutoEvents(AutoBlocks(ls), lt, nullptr, true);
+        const PhysicsParams      lp = AutoPhysicsParams(AutoType::Swing, 50.0, true);
+        const std::vector<PhysicsEvent> peaks = WhooshEvents(AnalyseMotion(lt, lp), lp, WhooshMark::Peak);
+        std::vector<double> starts, stops;
+        for (const Event& e : lev) {
+            if (e.marker == "Swing L") starts.push_back(e.time_s);
+            if (e.marker == "Swing Stop L") stops.push_back(e.time_s);
+        }
+        CHECK(!starts.empty() && stops.size() == starts.size());
+        bool straddles = false;  // a start wrapped near the clip's end (the run crossing the seam)
+        for (double t : starts) straddles = straddles || t > T - 0.15;
+        CHECK(straddles);
+        for (double t : stops) {
+            for (double u : starts) CHECK(std::fabs(t - u) > 0.05);
+            bool at_end = false;
+            for (const PhysicsEvent& q : peaks)
+                if (q.side == 'L' && q.kind == PhysicsKind::Swing) {
+                    const double e = std::fmod(q.end_s + T, T);
+                    at_end = at_end || std::fabs(e - t) < 1e-6;
+                }
+            CHECK(at_end);
+        }
+    }
+
+    // Story 10-9q: Detect searches a silent whoosh block as any type's (the right kick, the left
+    // punch: none up to 100 %).
     std::vector<int> counts(blocks.size(), 0);
     for (const Event& e : ev)
         if (e.block >= 0 && static_cast<size_t>(e.block) < counts.size()) ++counts[static_cast<size_t>(e.block)];
-    // Review 10-9c: such a block counts as searched (Detect is not left lit for it).
     const std::vector<AutoSensResult> sr = SearchAutoSensitivity(blocks, rt, counts, map, false);
     CHECK(sr.size() == blocks.size());
     for (size_t i = 0; i < sr.size(); ++i) {
-        CHECK(!sr[i].raised && !sr[i].none && sr[i].sens == blocks[i].sens);
+        CHECK(!sr[i].raised && sr[i].none == sr[i].searched && sr[i].sens == blocks[i].sens);
         // (a silent kick part whose sibling part holds the kick is left alone, as any part type's)
-        if (counts[i] == 0 && blocks[i].auto_type.rfind("kick", 0) != 0) CHECK(sr[i].searched);
+        if (counts[i] == 0 && blocks[i].auto_type.rfind("kick", 0) != 0) CHECK(sr[i].searched && sr[i].none);
     }
 
     // Lanes: the speed vs torso against the type's speed.

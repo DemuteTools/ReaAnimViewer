@@ -19,7 +19,7 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 # the sound code still compiles. The branch's default (ON on dev, OFF on release); -DRAV_WITH_SOUNDS=ON|OFF
 # overrides it for that configure only: like RAV_VERSION below, it is dropped from the cache right away, so a
 # build folder never carries one branch's value into the other.
-set(RAV_WITH_SOUNDS_DEFAULT OFF)  # branch release: 0.4.0 ships without the sound library (dev: ON)
+set(RAV_WITH_SOUNDS_DEFAULT OFF)  # branch release: 0.4.x ships without the sound library (dev: ON)
 if(DEFINED RAV_WITH_SOUNDS AND NOT RAV_WITH_SOUNDS STREQUAL "")
     if(RAV_WITH_SOUNDS)
         set(RAV_WITH_SOUNDS_EFFECTIVE ON)
@@ -226,7 +226,8 @@ if(WIN32)
             src/auto_types_arm_jump.cpp  # 10-9k
             src/scuff_peak.cpp  # 10-9j
             src/auto_types_slap.cpp  # 10-9l
-            src/auto_types_strike.cpp  # 10-9n
+            src/auto_types_punch.cpp  # 10-9o (10-9n Strike folded in)
+            src/auto_types_body_move.cpp  # 10-12e: Crouch, Stand Up, Bend, Rise; 10-12e-2: Dash
             src/detection_measure.cpp
             src/rule_record.cpp
             src/preset_store.cpp

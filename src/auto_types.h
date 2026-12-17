@@ -67,13 +67,6 @@ struct AutoTypeInfo {
     // foot that names it): Detect's sensitivity search skips a block when a block of the type on
     // either side has the event.
     bool            shared_sides = false;
-    // Story 10-9f: Detect's sensitivity search never raises this type's silent blocks (a motion
-    // most clips never hold, a spin: a raise would turn a clip's sway or twist into one). The
-    // user's own sensitivity still applies. Story 10-9g: Jolt too (a walk or a climb has no jolt;
-    // a raise would make its softest step one); the block counts as searched (Detect not lit).
-    // Story 10-9e: Tap and Drag too (a walk's toe skims drag from 67 %). Story 10-9d: Clap and
-    // Hand on body too. Story 10-9c: Kick, Swing and Punch too.
-    bool            no_sens_raise = false;
     // Story 10-9c: Peak / Start (AutoSettings::at_start): each kind has a twin of the other flavour
     // (same type, marker, colour, role key and sound key), Start making the kinds whose row says
     // `at_start` (kick, swing, punch: the twins; story 10-9j: slide, pivot, hand pivot, whose own
@@ -96,10 +89,28 @@ struct AutoTypeInfo {
     unsigned        conf_probe = 0;
     // Story 10-9h: the share of each probe step the probed fields take (1 = the full
     // kAutoConfidenceStepSens points). Under 1 for a type whose threshold sits close under its
-    // real events by nature, its shape (not its speed) setting it apart: Punch, 0.5 (a jab's
-    // extending speed 2.34-2.44 leg/s over a 2.0 threshold that cannot come lower, Hip Hop
-    // reading as a punch from 1.7; at a full step the jabs would read as doubtful).
+    // real events by nature, its shape (not its speed) setting it apart: Punch, 0.5 (its two
+    // probed fields, story 10-9o: the straight punch's extending speed punch_speed, where a jab's
+    // 2.34-2.44 leg/s sits over a 2.0 that cannot come lower, Hip Hop reading as a punch from
+    // 1.7; and the arc blow's hand speed punch_arc_speed, 5.0, under the elbow blow's 5.1 and Jump
+    // Attack's right hand's 5.4; at a full step those would read as doubtful).
     double          conf_scale = 1.0;
+    // Story 10-9o: `replaces` read over the event's span [start, end] too, not only at its time
+    // (Punch: its marker at the arm's stop, the landing arm it replaces at the blow's peak).
+    bool            replaces_span = false;
+    // Story 10-12e: Start & Stop beside Peak / Start (a `start_option` type only;
+    // AutoSettings::with_stop): its kinds that say `at_stop` (one per Peak / Start pair, its own
+    // marker "<Type> Stop", colour and sound key) mark where the motion ends, made with the Start
+    // kinds when with_stop. The widget shows Peak / Start / Start & Stop for such a type (any
+    // category); its Start stays the type's first kind's flavour. Story 10-12e-3: on every motion
+    // that is no impact (scuffs, kick, swing, drag, spin, the body moves), Peak-default types too.
+    bool            stop_option = false;
+    // Story 10-12e-3: a `stop_option` type at Start & Stop by default (Spin: its Spin and Spin Stop
+    // markers, as before the option); AutoStopDefault.
+    bool            stop_default = false;
+    // Story 10-12e-3: "Marker at" offers Stop (Punch: the blow's stop, its first kind; Peak its
+    // punch_peak kind), before Peak / Start (AutoMarkAtOptions).
+    bool            stop_mark = false;
 };
 
 // An event source: the physics events of one analysis a kind reads (FootEvents, HandEvents...).
@@ -161,6 +172,11 @@ struct AutoKindInfo {
     // their own, their peak twins share it). Twins pair by position among the type's kinds of each
     // flavour (enum order).
     bool              at_start = false;
+    // Story 10-12e: a `stop_option` type's kind that marks the motion's end (Start & Stop): its own
+    // sound key, outside the Peak / Start pairs (never `at_start`). Story 10-12e-3: one per Start
+    // kind, paired by position (the n-th stop kind with the n-th Start kind); two stop kinds of one
+    // marker share a sound key as their Start kinds do (Hand Pivot Stop, Slide Heel Stop).
+    bool              at_stop = false;
 };
 
 // Story 10-10b: a type's strength levels for layering (Soft / Medium / Hard), in the strength unit
@@ -187,6 +203,10 @@ const AutoTypeInfo&     AutoTypeRow(AutoType t);
 const AutoKindInfo&     AutoKindRow(AutoKind k);
 // Story 10-9a-2: how many signatures a kind holds (its leading non-null slots).
 int AutoSignatureCount(const AutoKindInfo& row);
+// Story 10-12e-3: a `stop_option` type's stop kind of a Start kind (the n-th stop kind of the n-th
+// Start kind), and back; the kind itself when it has none (not a Start / stop kind).
+AutoKind AutoStopKindOf(AutoKind start);
+AutoKind AutoStartKindOfStop(AutoKind stop);
 
 // The types of a category, in enum order (the section's rows and the sound parts' types).
 std::vector<AutoType> AutoTypesOf(AutoCategory c);
@@ -202,5 +222,9 @@ void AutoPartLane(const AutoLaneArgs& args, std::vector<AutoLane>& out, const Pa
                   bool horizontal, double thr);
 // The window of a per-sample curve (absolute values when `absval`).
 std::vector<double> AutoLaneWindow(const std::vector<double>& v, size_t first, size_t n, bool absval);
+// Story 10-12e-3: a source's events re-timed at their end (Start & Stop's stop kinds): time_s =
+// end_s, at most the clip's last sample; on a loop, an end past the seam wraps the whole event one
+// cycle back (start <= time <= end on one cycle), as the start events are kept in the clip. By time.
+std::vector<PhysicsEvent> AutoEventsAtEnd(std::vector<PhysicsEvent> ev, const PhysicsAnalysis& a);
 
 }  // namespace rav

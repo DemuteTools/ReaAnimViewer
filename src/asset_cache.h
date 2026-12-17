@@ -17,6 +17,7 @@
 
 #ifdef _WIN32
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -57,6 +58,18 @@ CpuLoadResult AcquireCpuAssetAt(const std::string& path, const AssetFileStamp& n
 // already running on another thread when this is called is not stored when it finishes
 // (13-51: it may predate the change).
 void EvictCpuAsset(const std::string& path);
+
+// The load options of every parse of the plugin: the Up axis of the file's skeleton read from
+// roles.txt (role_map_store.h GetUpAxis). The cache parses with them; so does a direct
+// LoadCpuAsset of the plugin (detection_measure.cpp).
+CpuLoadOptions PluginCpuLoadOptions();
+
+// An Up axis change of the skeleton `skeleton_key` (SkeletonKey): drops the parses of that
+// skeleton (threads that hold one keep it) and bumps CpuAssetSettingsGeneration, so the viewer and
+// the Tagging view load their item again (re-framed, re-sampled, re-detected) and a parse in
+// flight is not stored. The follow sees roles.txt change and detects again.
+void EvictCpuAssetsOfSkeleton(const std::string& skeleton_key);
+uint64_t CpuAssetSettingsGeneration();
 
 // Main thread: `wanted` = every file the video FX tracks use now (always kept). The other
 // entries are kept within the recent files' bounds; with check_files, entries whose file

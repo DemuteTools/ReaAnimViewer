@@ -63,6 +63,10 @@ rem A stray RAV_VERSION in the user's environment must not turn a dev build into
 rem a "release" one (see the note at the top).
 set "VERSION_ARG="
 if "%RAV_RELEASE_BUILD%"=="1" set "VERSION_ARG=%RAV_VERSION%"
+rem A release build never ships the sound library while it is not public, whatever
+rem the branch (CMakeLists.txt: otherwise ON on dev only).
+set "SOUNDS_ARG="
+if "%RAV_RELEASE_BUILD%"=="1" set "SOUNDS_ARG=OFF"
 set "USERPLUGINS=%APPDATA%\REAPER\UserPlugins"
 
 echo ============================================================
@@ -93,9 +97,9 @@ call :reset_if_moved "build\host-tests" "%CD%\tests"
 
 echo [1/3] Configuring...
 if "%DEFINE%"=="" (
-    cmake -B "%BUILD_DIR%" -G "Visual Studio 17 2022" -A x64 "-DRAV_VERSION=%VERSION_ARG%"
+    cmake -B "%BUILD_DIR%" -G "Visual Studio 17 2022" -A x64 "-DRAV_VERSION=%VERSION_ARG%" "-DRAV_WITH_SOUNDS=%SOUNDS_ARG%"
 ) else (
-    cmake -B "%BUILD_DIR%" -G "Visual Studio 17 2022" -A x64 "-DRAV_VERSION=%VERSION_ARG%" -DCMAKE_CXX_FLAGS="/D %DEFINE%"
+    cmake -B "%BUILD_DIR%" -G "Visual Studio 17 2022" -A x64 "-DRAV_VERSION=%VERSION_ARG%" "-DRAV_WITH_SOUNDS=%SOUNDS_ARG%" -DCMAKE_CXX_FLAGS="/D %DEFINE%"
 )
 if errorlevel 1 (
     echo.

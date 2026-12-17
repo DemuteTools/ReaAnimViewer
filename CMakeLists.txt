@@ -16,10 +16,34 @@ project(reaanimviewer
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 # The sound library (Epic 13). OFF builds RAV without it: every sound entry point is off (src/rav_features.h),
-# the sound code still compiles. The branch's default (ON on dev, OFF on release); -DRAV_WITH_SOUNDS=ON|OFF
-# overrides it for that configure only: like RAV_VERSION below, it is dropped from the cache right away, so a
-# build folder never carries one branch's value into the other.
-set(RAV_WITH_SOUNDS_DEFAULT ON)  # branch dev: the sound library is built (release / main: OFF until it ships)
+# the sound code still compiles. Until it ships, the default follows the git branch: ON on `dev` only, OFF on
+# any other branch (release, main, hotfix/...) and when the branch cannot be read. This file is the same on every
+# branch, so a merge can never carry dev's value into a release. A release build (release.bat -> build.bat) also
+# forces OFF. -DRAV_WITH_SOUNDS=ON|OFF overrides it for that configure only: like RAV_VERSION below, it is dropped
+# from the cache right away. The day the library ships: remove the branch test and set the default to ON.
+set(RAV_GIT_BRANCH "")
+set(_rav_git_dir "${CMAKE_SOURCE_DIR}/.git")
+if(EXISTS "${_rav_git_dir}" AND NOT IS_DIRECTORY "${_rav_git_dir}")  # a worktree: .git is a file naming the git dir
+    file(STRINGS "${_rav_git_dir}" _rav_gitdir_line LIMIT_COUNT 1 REGEX "^gitdir: ")
+    string(REGEX REPLACE "^gitdir: *" "" _rav_git_dir "${_rav_gitdir_line}")
+    if(_rav_git_dir AND NOT IS_ABSOLUTE "${_rav_git_dir}")
+        set(_rav_git_dir "${CMAKE_SOURCE_DIR}/${_rav_git_dir}")
+    endif()
+endif()
+if(_rav_git_dir AND EXISTS "${_rav_git_dir}/HEAD")
+    # A branch switch rewrites HEAD: the build configures again and follows the new branch.
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_rav_git_dir}/HEAD")
+    file(STRINGS "${_rav_git_dir}/HEAD" _rav_head LIMIT_COUNT 1)
+    string(STRIP "${_rav_head}" _rav_head)
+    if(_rav_head MATCHES "^ref: refs/heads/(.+)$")
+        set(RAV_GIT_BRANCH "${CMAKE_MATCH_1}")
+    endif()
+endif()
+if(RAV_GIT_BRANCH STREQUAL "dev")
+    set(RAV_WITH_SOUNDS_DEFAULT ON)
+else()
+    set(RAV_WITH_SOUNDS_DEFAULT OFF)
+endif()
 if(DEFINED RAV_WITH_SOUNDS AND NOT RAV_WITH_SOUNDS STREQUAL "")
     if(RAV_WITH_SOUNDS)
         set(RAV_WITH_SOUNDS_EFFECTIVE ON)
@@ -31,7 +55,7 @@ else()
 endif()
 unset(RAV_WITH_SOUNDS CACHE)
 unset(RAV_WITH_SOUNDS)
-message(STATUS "ReaAnimViewer sound library: ${RAV_WITH_SOUNDS_EFFECTIVE}")
+message(STATUS "ReaAnimViewer sound library: ${RAV_WITH_SOUNDS_EFFECTIVE} (branch: '${RAV_GIT_BRANCH}')")
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 include(ReaperPlugin)

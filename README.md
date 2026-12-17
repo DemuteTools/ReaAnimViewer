@@ -25,8 +25,28 @@ ReaAnimViewer is a native REAPER extension (a `.dll`, plus a small video FX that
 
 ---
 
+## What's New in 0.4.1
+
+New since 0.4.0:
+
+- **Body moves:** **Crouch**, **Stand Up**, **Bend**, **Rise** and **Dash**, in the Body category of Smart Detection. See [Auto-Tagging (Event Markers)](#auto-tagging-event-markers).
+- **Marker at Start & Stop** on every motion that is no impact (scuffs, Kick, Swing, Drag, Spin, the body moves): a second marker, `<marker> Stop`, where the motion ends.
+- **Punch** is now any fist blow (straight punch, hook, uppercut, hammer fist), marked where the arm stops by default; it replaces Strike. Swing and Punch are found independently.
+- **Detect** searches the sensitivity of every ticked type.
+- **Up axis** per skeleton in **Skeleton & roles** (Auto / Y-up / Z-up): a Z-up FBX, such as Unreal's, stands upright, also when its root bone is animated.
+- **Fixes:** skinned GLB files keep their own UVs and normals (textures no longer scrambled) and glTF roughness reads as rough.
+
+New in 0.4.0 (since 0.2.2):
+
+- **Auto-Tagging (event markers):** RAV finds events from the way the bones move and writes them as take or project markers. Legs: steps, lift-offs, scuffs, taps, heel taps, drags, kicks, knees, jumps and landings. Arms: grabs and releases, slaps, claps, hands on the body, punches, strikes, swings, elbows and the arms of a jump. Body: spins, jolts, sits and falls. Add any event you describe with your own rules. A doubtful event shows in amber, so you can check it by ear. See [Auto-Tagging (Event Markers)](#auto-tagging-event-markers).
+- **Video rendering:** frame camera shots in Video view and render picture + audio with REAPER's own Render dialog. See [Rendering Video](#rendering-video).
+- **Shortcuts window**, the **Model / Skeleton** switch and a clip list, with the viewer options in one tabbed menu.
+
+---
+
 ## Table of Contents
 
+- [What's New in 0.4.1](#whats-new-in-041)
 - [Installation](#installation)
   - [Install with the Demute Reaper Toolkit (easiest)](#install-with-the-demute-reaper-toolkit-easiest)
   - [Install with ReaPack](#install-with-reapack)
@@ -228,6 +248,8 @@ Each file should contain **one skinned mesh and its animation**. Animations buil
 
 ## Model / Skeleton
 
+<img width="627" height="673" alt="reaper_tcqlGbjdsn" src="https://github.com/user-attachments/assets/8897479e-d334-4386-a186-e106e9b2a71b" />
+
 The **Model | Skeleton** switch at the bottom left of the viewer (RAV view and Tagging view) shows the character's bones.
 
 - **Skeleton** fades the character and draws its bones and joints on top.
@@ -291,6 +313,10 @@ If the viewer feels slow on a laptop, lower **MSAA** and **Shadow** first.
 ---
 
 ## Shortcuts
+
+<img width="195" height="87" alt="reaper_4IAKAOB24v" src="https://github.com/user-attachments/assets/37c31d5b-8f7b-47f1-acf1-6145c1b594eb" />
+<img width="1405" height="844" alt="reaper_PhK3dPmvGV" src="https://github.com/user-attachments/assets/21d3abff-ffa7-4234-93e9-9e8d83e5372d" />
+
 
 Click the **keyboard icon** in the top-right corner of the viewer (left of the FPS readout) to open the **Shortcuts** window, a large panel over the viewer. **Esc**, its **✕** or a click outside it closes it. The keys work while the viewer has the focus; every other key stays REAPER's.
 
@@ -366,6 +392,8 @@ Animation items produce no audio: you can place them on the same tracks as your 
 
 ## Rendering Video
 
+<img width="2962" height="914" alt="reaper_L5Kb0uE6yK" src="https://github.com/user-attachments/assets/b63fe8e1-d7f6-4c60-97b5-53b9c1232a1d" />
+
 ReaAnimViewer can put the animation in the videos you render from REAPER, with the session's audio, through REAPER's usual Render dialog and Region Render Matrix. Nothing is screen-recorded and RAV writes no video file: a small video FX, **RAV Video FX**, installed with the extension, hands REAPER the picture of its track's animation for every frame REAPER draws, in playback and in renders.
 
 ### Adding the video FX
@@ -378,9 +406,11 @@ One FX shows the animation items of its own track. Where that track has no item,
 
 ### Video view
 
+<img width="1405" height="844" alt="reaper_NjJIn9njeV" src="https://github.com/user-attachments/assets/c30d1265-9b1a-4450-a99e-ed60e4d778b1" />
+
 - **RAV view** is your free camera. **Video view** is the render's camera. Switching between them never changes the free camera.
 - In Video view the frame shows exactly what the video will show, at the output's shape. The size and frame rate sit above it on the left, the current shot's name on the right. Nothing is drawn inside the frame.
-- Right-drag (orbit), middle-drag (pan), the wheel (zoom) and the navigation cube edit the shot under the playhead. Each gesture is one undo step.
+- Right-drag (orbit), middle-drag (pan), the wheel (zoom) and the navigation cube edit the shot under the playhead.
 - The panel's inspector edits the shot under the playhead: its name, **Cut to next** / **Move to next**, Yaw, Pitch, Distance, Target X/Y/Z, **Copy RAV view** (the shot takes your free camera) and **Frame model** (the whole model, same angle).
 - **Track**: the panel follows the track of the item shown in the viewer, or you can pin one track.
 
@@ -388,7 +418,7 @@ One FX shows the animation items of its own track. Where that track has no item,
 
 The video camera is a sequence of **shots**. A shot starts at a time and keeps its camera until the next shot (**Cut to next**), or moves smoothly to the next shot's camera (**Move to next**).
 
-- **Shot strip** (under the viewport, in Video view): the shots over the current item, and REAPER's playhead as a white line. A ruler above it shows the item's time in seconds (`0:02`) and, zoomed in, frames (`+12f`). Click or drag in it to move the playhead; double-click a shot to put the playhead on its first frame. Drag a line between two shots to retime that cut: it snaps to frames, each shot keeps at least one frame, the first shot's start stays put, and it is one undo step. Any camera move into or out of that cut speeds up or slows down to fit. Turn on **Snap** (next to Cut) to land drags and scrubs on the ruler's ticks; it is off by default and resets when REAPER restarts.
+- **Shot strip** (under the viewport, in Video view): the shots over the current item, and REAPER's playhead as a white line. A ruler above it shows the item's time in seconds (`0:02`) and, zoomed in, frames (`+12f`). Click or drag in it to move the playhead; double-click a shot to put the playhead on its first frame. Drag a line between two shots to retime that cut: it snaps to frames, each shot keeps at least one frame, the first shot's start stays put. Any camera move into or out of that cut speeds up or slows down to fit. Turn on **Snap** (next to Cut) to land drags and scrubs on the ruler's ticks; it is off by default and resets when REAPER restarts.
 - **C** (in Video view), the strip's **Cut** button or **+ Cut at playhead** in the panel: a new shot starts on the frame under the playhead, with the camera shown there. Then reframe it with the mouse. A cut inside a **Move to next** shot makes that move end at the cut: it now eases into the camera shown at the cut instead of continuing to the next shot.
 - **Shot list** (panel): click a shot to move the playhead to it; **x** deletes it (the first shot stays).
 - **Saved angles** (panel): **+ Save** keeps the camera of the shot under the playhead under a name. Click a saved angle to give it to the shot under the playhead; right-click it to delete it. Saved angles are stored in the FX, with the project.
@@ -434,6 +464,8 @@ To report a problem, click **Copy error log** in the viewer menu and paste it in
 
 ## Auto-Tagging (Event Markers)
 
+<img width="2434" height="1203" alt="reaper_0ykzO7vl7F" src="https://github.com/user-attachments/assets/fea0b432-9532-4871-a975-a432a888d3f2" />
+
 ReaAnimViewer can find events in an animation from the way its bones move, and mark them on your timeline: footsteps, a hand hitting something, a sword swing, a body falling, a head turn, a clap... Feet, and hands that grab or let go, are found for you by **Smart Detection**. For anything else you can describe as "this bone goes above or below this value", you write **rules** (or load a preset). You check the result in the **Tagging view**, and commit. Each event becomes a marker named after its rule, on the item (take marker), on the timeline (project marker), or both. Then place your sounds on the markers instead of hunting for each frame by eye.
 
 Footsteps are the ready-made starting point: under **Smart Detection**, tick **Step** and press **Detect** (or load the **Footsteps** preset, which does the same). Lift-offs, slides and pivots of the feet, and the hands' grabs, releases and pivots, work the same way. For everything else, you build your own rules, then save them as presets to reuse them.
@@ -456,9 +488,9 @@ To tag several walk cycles at once, set them up one by one (steps 2 to 4), selec
 Smart Detection reads the body as physics: it measures the legs to know the character's size, finds where each part of the foot, and each hand, comes to rest (a floor, a stair, a ledge, a hold, a table), and places the markers from that. One setting works on every clip: there are no thresholds to tune, and no **Analyse**.
 
 - Every event type is a **chip**, grouped by the body part that makes the sound: **Legs**, **Arms** and **Body** (the trunk and the head). The common ones (Step, Lift-off, Jump, Land, Grab, Release) come first, in bold. **Click a chip's name** to tick or untick the type; **click its ⚙** to see its settings in the strip under the list (an unticked type is ticked at the same time; its ⚙ again hides them). A category's caption shows how many of its types are ticked (`2 / 11`); its **×** unticks them all. The chip list takes the tab's free height and is the only part that scrolls. The settings strip keeps one compact height, so nothing moves while you tick, search or switch types: its header (the type's tick, its category, **(i)** with its whole description, **×** to hide it), then the type's description in the lines its settings leave free (an amber note, such as "Raised by Detect on FS R", comes first), **Sensitivity**, **Offset** and **Per side**, the type's own options, and its **Sound** at the bottom. A type that needs more room (Per side open on a type with many rows) scrolls inside the strip. An amber dot on a ⚙: Detect raised that type's sensitivity, or found nothing up to 100 %; the tab shows an amber dot too while the **Rules** tab is open.
-- **Is looping** (beside the search, saved on the item, one undo step): the animation loops, its end continues into its start, so a contact, step, grab or release that crosses the loop point is found whole.
+- **Is looping** (beside the search, saved on the item): the animation loops, its end continues into its start, so a contact, step, grab or release that crosses the loop point is found whole.
 - **Search** fades the chips that do not match (by name, marker, category or description) without moving them.
-- **Presets** are your own sets of ticks, kept on your PC for every project. **+ Preset** saves the types ticked now under a name; clicking a preset ticks exactly its types and unticks the others (press **Detect** to apply them, one undo step); a preset shows a tick when the ticks are exactly its own. Its **⚙**: **Rename...**, **Store current ticks** (it takes the ticks of now), **Delete...**.
+- **Presets** are your own sets of ticks, kept on your PC for every project. **+ Preset** saves the types ticked now under a name; clicking a preset ticks exactly its types and unticks the others (press **Detect** to apply them); a preset shows a tick when the ticks are exactly its own. Its **⚙**: **Rename...**, **Store current ticks** (it takes the ticks of now), **Delete...**.
 - **Tick** the event types you want, then press **Detect** (one button for every category):
   - **Legs**
     - **Step**: where the foot lands. **Combined** gives one marker per landing (`FS L`, `FS R`), at the first part of the foot to touch. **Separate** gives the heel and the toe their own markers (`Heel L`, `Toe L`, `Heel R`, `Toe R`). The toe is the ball of the foot (the toe bone), or the toe tip on a rig without a toe bone. A foot that glides into place (high heels on a catwalk) gets its step where it stops.
@@ -493,8 +525,8 @@ Smart Detection reads the body as physics: it measures the legs to know the char
     - **Bend**: where the trunk folds forward (`Bend`): a bow, reaching down, by about 20° or more, the hips staying up or not. **Rise**: where the trunk straightens back up (`Rise`). Read from the hips to the neck (else the chest or the spine), along the way the body faces: a lean to the side or backwards counts nothing, and a walk's slow forward lean stays under it. A higher sensitivity counts smaller folds; on **Crouch** and **Stand Up**, smaller hip moves.
     - **Dash**: where the body bursts into travel speed (`Dash`, no side), from standstill, from a walk or mid-run: the hips' speed over the ground gains about one leg length per second or more within 0.6 s, a launch, a sprint start, a burst of pace. It is read from the hips' horizontal speed against the ground, so an in-place clip (a treadmill) and a clip that moves through the world read alike; a steady walk, run, sprint, strafe or crawl gives none (their strides change the speed by under 0.9 leg/s within 0.6 s), nor does a jump's flight (the hips swing in the air: a burst whose fastest gain comes with no foot on the ground within 0.08 s is no dash; a running stride's own short flight does not count). A hard stop with no dash before it gives nothing. The first and last 0.2 s of an animation that does not loop are not read (their first and last frames are often wrong); a dash already under way there starts at 0.2 s. A higher sensitivity counts smaller bursts (0.5 leg/s at 100 %; at about 60 % and above a sprint's strides can start to count).
     - **Marker at** (on every motion that is no impact: Slide and Pivot scuff, Drag, Kick, Swing, the hands' Pivot scuff, Spin, Crouch, Stand Up, Bend, Rise, Dash): one row on the type's card, with the choices that type offers (Punch: **Stop**, **Peak**, **Start**; the others: **Peak**, **Start**, **Start & Stop**). **Start & Stop** keeps the **Start** marker and adds `<its marker> Stop` (`Slide Heel Stop L`, `Kick Toe Stop R`, `Swing Stop L`, `Spin Stop`) where the motion ends: the scuff's end, the whoosh's end (the speed back under a quarter of its peak), the drag's end, the turn's end. A motion still going when the clip ends gets its Stop on the last frame. Each Stop has a sound of its own in **Sound assign**. Impacts and contacts (steps, lift-offs, jumps, landings, taps, knees, elbows, sits, falls, grabs, releases, claps, slaps, jolts, the arms' Jump and Land) have no Marker at. For the body moves: **Peak**, where the move is fastest (a Dash: where its speed climbs fastest); **Start** (the default), where it starts; **Start & Stop**, where it starts and, as a second marker, `<Type> Stop` where it ends (`Crouch Stop`, `Stand Up Stop`, `Dash Stop`...), with a sound of its own in **Sound assign** (under **Body**). `Dash Stop` sits where the dash is over: when the character brakes hard within about a second after the burst and before any next dash (the speed falls by the burst's minimum or more), at the halt, where the speed settles; otherwise where the burst's speed levels off. A Crouch, Stand Up, Bend or Rise already under way on the first frame (begun before the animation) gives none, unless **Is looping** is on. The inspector's **Strength** is the move's peak speed: the hips' (leg lengths per second) for Crouch and Stand Up, the trunk's (degrees per second) for Bend and Rise; for Dash, the speed it gains within 0.6 s (leg lengths per second).
-- **Detect** lights up while a change waits for it: a type ticked or unticked, a type switched between **Combined** and **Separate**, a type's **Marker at** switched (between **Peak**, **Start** and **Start & Stop**; a **Punch** between **Stop**, **Peak** and **Start**), or the hands' **Only after a Grab** switched. It writes them in one undo step. Your corrections follow a switch: from **Combined** they go to the heel's row, from **Separate** back to the combined row of that foot. Each ticked type adds one row per foot (or per hand; one row for **Jolt**, one or two for **Spin** and each body move; with **Start & Stop**, a Stop row beside each) to the strip, next to the rules' rows.
-- **Sensitivity** (%, one per type): higher finds more events, lower fewer; 50 % is the default. **Offset** (ms, one per type) moves every marker of that type, for example +20 ms if your sound should land after the contact. On a type already detected, both apply at once: the markers follow while you drag, and releasing is one undo step.
+- **Detect** lights up while a change waits for it: a type ticked or unticked, a type switched between **Combined** and **Separate**, a type's **Marker at** switched (between **Peak**, **Start** and **Start & Stop**; a **Punch** between **Stop**, **Peak** and **Start**), or the hands' **Only after a Grab** switched. Your corrections follow a switch: from **Combined** they go to the heel's row, from **Separate** back to the combined row of that foot. Each ticked type adds one row per foot (or per hand; one row for **Jolt**, one or two for **Spin** and each body move; with **Start & Stop**, a Stop row beside each) to the strip, next to the rules' rows.
+- **Sensitivity** (%, one per type): higher finds more events, lower fewer; 50 % is the default. **Offset** (ms, one per type) moves every marker of that type, for example +20 ms if your sound should land after the contact. On a type already detected, both apply at once: the markers follow while you drag.
 - **Click an event** of a Smart Detection type on the strip: the **Smart Detection** tab opens and its settings strip shows the event instead (**Event** mode, same place): `< Jump > Event Jump L`, **Go to event**, **Suppress** (or **Delete** / **Restore**), its **State**, **Time**, **Strength** (the foot's or hand's speed, the turn's angle, the jolt's g), **Speed**, **Found by** and **Confidence**, then its own sounds; `< Jump` goes back to the type's settings, **×** closes it. An event of a rule opens the **Rules** tab instead.
 - Marker names stay plain (`FS L`): the strength of an event shows in its Event view only. Choosing a sound by strength will come with a later version.
 - **Doubtful events (amber):** each event Smart Detection finds gets a confidence: how much stricter its thresholds can get before it disappears (100 %: still found with thresholds twice as strict; 0 %: only just over one; for **Punch**, 1.4 times as strict, a jab's speed sitting close over its threshold). Below the limit set in the viewer menu, **Tagging** > **Doubtful events** > **Amber below** (40 % by default; 0 % turns it off), the event shows in amber with a `?` in the strip, its inspector says why, and its marker is written in amber (its name unchanged): check those by ear first. The limit is one setting for every type, kept across sessions; changing it shows previews until the next **Commit**. The confidence only knows the thresholds the sensitivity moves: an event that clearly passes them but is not the motion the clip means (a deep crouch whose knee stays just off the floor, two hands joining on a pistol grip read as a clap) is not amber.
@@ -505,6 +537,8 @@ Smart Detection reads the body as physics: it measures the legs to know the char
 - Smart Detection and rules work together on one item: each has its tab (the **Rules** tab lists only the rules), and both make markers. A preset saves both.
 
 ### Tagging your own events
+
+<img width="2434" height="867" alt="image" src="https://github.com/user-attachments/assets/f2107e10-b37e-4bef-861a-ea6a3fa7528b" />
 
 1. In the Tagging view, put the playhead over the item and click **+ Rule**. Give the rule the name you want on the markers (for example `Whoosh R`) and a colour.
 2. Set its condition: pick the **bone** to watch, **what** to measure (position, speed, acceleration, stillness, relative drop), in **which direction** (vertical, horizontal, total...), and **from** what (the floor or another bone). The bone menu lists the roles first, then every bone of the skeleton, including a weapon or prop bone if it is part of the rig. Not sure which bone is which? Switch the 3D view to **Skeleton** (bottom left), click the bone on the character, then click **+** next to the condition's bone menu: it uses that bone, or its role when the bone plays one. When it plays several, it uses the role the bone is named for (`ball_l` is the toe, not the toe end), else the bone.
@@ -571,6 +605,10 @@ Loading another preset on an item replaces its rules and starts its event list o
 
 ### Roles
 
+<img width="598" height="141" alt="image" src="https://github.com/user-attachments/assets/e5254365-14e6-4dd5-b0db-0c0c3c6375bb" />
+<img width="480" height="832" alt="{34134CB7-8433-4EC7-9F89-202D1A62AE5B}" src="https://github.com/user-attachments/assets/6217eb7c-e6bf-47f6-a209-d2ac53a3d3c3" />
+
+
 Presets don't name bones: they name **roles**. RAV's built-in roles come in three groups:
 
 - **Legs:** left and right heel, toe, toe end, knee and hip (up leg).
@@ -616,7 +654,7 @@ An amber dot on a tab that is not open: it has something to tell you (a raised s
 
 - **Detect** · **Commit to N items** · **Cancel**.
 - **Populate · N events** · **Reshuffle** · **Repopulate** · **Attach** (once the project has a sound library). **Reshuffle** draws new variations for the placed sounds, at their places; sounds you moved or deleted by hand, and your hand picks, stay. **Repopulate** starts over: it removes the populated sounds (even the ones you moved), forgets the ones you deleted by hand, then places and draws again; attached and spread sounds stay. It asks first, in a bubble over the button ("Remove 37 placed sounds and populate again?"); one undo step.
-- The status: the selection, **preview not committed** (or **markers up to date**), the last Commit, the last Populate (click it for the details) and **Restore N** when sounds you deleted by hand wait; what does not fit drops off the line and stays in its tooltip. Then the sounds' **?** (what the marks under the events mean) and **⋯**: **Commit writes** **Take markers**, **Project markers** or **Take + project markers** (for every project), and **Clear item data...** (it asks first, in a bubble; one undo step).
+- The status: the selection, **preview not committed** (or **markers up to date**), the last Commit, the last Populate (click it for the details) and **Restore N** when sounds you deleted by hand wait; what does not fit drops off the line and stays in its tooltip. Then the sounds' **?** (what the marks under the events mean) and **⋯**: **Commit writes** **Take markers**, **Project markers** or **Take + project markers** (for every project), and **Clear item data...** (it asks first, in a bubble).
 
 ### Correcting events
 
@@ -743,7 +781,7 @@ One Sync is one undo point, "RAV: Sync placed sounds" (the remembered rule inclu
 
 Sound designers often duplicate one animation to build a longer take: a two-step walk copied five times makes ten steps. You tag it once. Like REAPER's pooled MIDI items, the items of a project that play the same animation file are **linked**: they share one tagging (rules, thresholds, item options, preset, events and corrections).
 
-- **One change, every copy.** A threshold drag, a rule change, **Analyse**, loading, saving or updating a preset, an event correction: every linked item takes it at once, with its preview markers, in ONE undo step. Ctrl+Z puts every copy back together.
+- **One change, every copy.** A threshold drag, a rule change, **Analyse**, loading, saving or updating a preset, an event correction: every linked item takes it at once, with its preview markers. Ctrl+Z puts every copy back together.
 - **Each copy on its own place.** The events are kept in animation time; each item places them on its own position, trim and play rate. A copy trimmed to the second step shows only the events of that step.
 - **Commit and Cancel** act on every linked item of the selected ones, even those not selected.
 - **Edits in REAPER** reach the copies too: drag, delete or rename a RAV marker of one copy, and the event changes on every copy; their markers follow at once and stay **markers up to date**.

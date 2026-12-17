@@ -1,5 +1,5 @@
 -- @description ReaAnimViewer
--- @version 0.2.2
+-- @version 0.4.1
 -- @author Anthony Deneyer
 -- @about
 --   # ReaAnimViewer
@@ -12,7 +12,13 @@
 -- @links
 --   GitHub https://github.com/DemuteTools/ReaAnimViewer
 -- @changelog
---   - Fix: Run said "installed" without installing anything when ReaPack still listed a deleted copy of the extension. It now opens ReaPack and tells you which package to uninstall
+--   - Body moves: Crouch, Stand Up, Bend, Rise and Dash (Smart Detection > Body)
+--   - Marker at Start & Stop on every motion that is no impact (scuffs, Kick, Swing, Drag, Spin, body moves)
+--   - Punch is now any fist blow, marked where the arm stops; it replaces Strike
+--   - Detect searches the sensitivity of every ticked type
+--   - Up axis per skeleton (Auto / Y-up / Z-up): a Z-up FBX such as Unreal's stands upright, also with an animated root bone
+--   - Fix: skinned GLB files keep their own UVs and normals
+--   - Fix: glTF roughness reads as rough
 -- @provides
 --   [nomain] .
 --   [win64 extension] reaper_animviewer.dll https://github.com/DemuteTools/ReaAnimViewer/releases/download/v$version/$path

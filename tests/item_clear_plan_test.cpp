@@ -100,6 +100,13 @@ static ClearTagged Tagged(const char* guid, const std::string& tag)
     return t;
 }
 
+// The plan with the sound library (the cases below are the sounds-on behaviour, also in the OFF twin).
+static ItemClearPlan PlanOn(const std::vector<ClearTarget>& targets, const std::vector<ClearTagged>& tagged,
+                            const std::vector<std::string>& sources)
+{
+    return PlanItemClear(targets, tagged, sources, /*with_sounds=*/true);
+}
+
 static void TestPoolOnlyRecord()
 {
     CHECK(PoolOnlyRecord("").empty());
@@ -131,7 +138,7 @@ static void TestLinkedCopies()
         Tagged("{S1}", Tag("{A}")), Tagged("{S2}", Tag("{A}")), Tagged("{S3}", Tag("{B}")),
         Tagged("{S4}", Tag("{C}")), Tagged("{OTHER}", Tag("{Z}")),
     };
-    const ItemClearPlan p = PlanItemClear(targets, tagged, {});
+    const ItemClearPlan p = PlanOn(targets, tagged, {});
     CHECK(p.anything);
     CHECK(p.counts.items == 3 && p.counts.copies == 2);
     CHECK(p.counts.events == 9);   // 3 per record (the suppression is no event)
@@ -157,21 +164,21 @@ static void TestLinkedCopies()
 static void TestMadeUnique()
 {
     const ItemClearPlan p =
-        PlanItemClear({Target("{A}", RulesRecord("pool id={X}"), SoundsRecord({"{S1}"}))}, {Tagged("{S1}", Tag("{A}"))}, {});
+        PlanOn({Target("{A}", RulesRecord("pool id={X}"), SoundsRecord({"{S1}"}))}, {Tagged("{S1}", Tag("{A}"))}, {});
     CHECK(p.records.size() == 1);
     CHECK(p.records[0].rules && p.records[0].rules_text == PoolOnlyRecord(RulesRecord("pool id={X}")));
     CHECK(!p.records[0].rules_text.empty());
     CHECK(p.counts.copies == 0);
     CHECK(ClearConfirmTitle(0) == "Clear this item?");
     // Cleared once: nothing left to clear.
-    const ItemClearPlan again = PlanItemClear({Target("{A}", p.records[0].rules_text)}, {}, {});
+    const ItemClearPlan again = PlanOn({Target("{A}", p.records[0].rules_text)}, {}, {});
     CHECK(!again.anything);
 }
 
 // Attached + library source: 2 attached items, one is a Project Library Sound's source.
 static void TestAttachedAndLibrarySource()
 {
-    const ItemClearPlan p = PlanItemClear({Target("{A}", RulesRecord(), SoundsRecord({"{P1}", "{T1}", "{T2}"}))},
+    const ItemClearPlan p = PlanOn({Target("{A}", RulesRecord(), SoundsRecord({"{P1}", "{T1}", "{T2}"}))},
                                           {Tagged("{P1}", Tag("{A}")), Tagged("{T1}", Tag("{A}", Ownership::Attached)),
                                            Tagged("{T2}", Tag("{A}", Ownership::Attached))},
                                           {"{t2}"});  // case ignored
@@ -185,7 +192,7 @@ static void TestAttachedAndLibrarySource()
 // tag names another owner -> deleted too. An untagged item is never in the list (the user's).
 static void TestStrayTag()
 {
-    const ItemClearPlan p = PlanItemClear({Target("{a}", RulesRecord(), SoundsRecord({"{L1}"}))},
+    const ItemClearPlan p = PlanOn({Target("{a}", RulesRecord(), SoundsRecord({"{L1}"}))},
                                           {Tagged("{STRAY}", Tag("{A}")), Tagged("{L1}", Tag("{Q}")),
                                            Tagged("{FOREIGN}", Tag("{Q}"))},
                                           {});
@@ -198,7 +205,7 @@ static void TestStrayTag()
 // Unreadable record: its keys cleared, sounds by tag deleted, no marker readable (none deleted).
 static void TestUnreadable()
 {
-    const ItemClearPlan p = PlanItemClear({Target("{A}", "RAVRULES-NEXT whatever\nblock\n", "garbage", "garbage")},
+    const ItemClearPlan p = PlanOn({Target("{A}", "RAVRULES-NEXT whatever\nblock\n", "garbage", "garbage")},
                                           {Tagged("{S1}", Tag("{A}"))}, {});
     CHECK(p.anything);
     CHECK(p.records.size() == 1);
@@ -212,7 +219,7 @@ static void TestUnreadable()
 // Nothing: a fresh item.
 static void TestNothing()
 {
-    const ItemClearPlan p = PlanItemClear({Target("{A}", "")}, {Tagged("{S}", Tag("{Z}"))}, {});
+    const ItemClearPlan p = PlanOn({Target("{A}", "")}, {Tagged("{S}", Tag("{Z}"))}, {});
     CHECK(!p.anything);
     CHECK(p.records.empty() && p.delete_guids.empty() && p.untag_guids.empty());
 }
@@ -241,7 +248,7 @@ static void TestLibrarySourceGuids()
     const std::vector<std::string> g = LibrarySourceGuids(store);
     CHECK(g.size() == 2 && Has(g, "{I1}") && Has(g, "{F1}") && !Has(g, "{R1}"));
     // Both stay on the timeline (untagged), not deleted.
-    const ItemClearPlan p = PlanItemClear({Target("{A}", RulesRecord())},
+    const ItemClearPlan p = PlanOn({Target("{A}", RulesRecord())},
                                           {Tagged("{I1}", Tag("{A}", Ownership::Attached)), Tagged("{F1}", Tag("{A}"))}, g);
     CHECK(p.delete_guids.empty() && p.untag_guids.size() == 2);
     CHECK(ClearDoneText(p.counts) == "Cleared: 1 item");
@@ -268,6 +275,40 @@ static void TestTexts()
     CHECK(ClearDoneText(d) == "Cleared: 1 item + 1 copy \xC2\xB7 1 sound removed");
 }
 
+// Release 0.4.0: RAV built without the sound library (with_sounds false) clears the rules, events and
+// markers only: the sound records stay, no sound item is deleted or untagged, the texts name no sound.
+// With the sounds (the default), the same input clears them as before.
+static void TestWithoutSounds()
+{
+    const std::vector<ClearTarget> targets = {
+        Target("{A}", RulesRecord(), SoundsRecord({"{S1}", "{P1}"}), RulesRecord()),
+        Target("{B}", RulesRecord(), SoundsRecord({"{S3}"})),
+    };
+    const std::vector<ClearTagged> tagged = {Tagged("{S1}", Tag("{A}", Ownership::Attached)), Tagged("{P1}", Tag("{A}")),
+                                             Tagged("{S3}", Tag("{B}")), Tagged("{STRAY}", Tag("{A}"))};
+    const ItemClearPlan off = PlanItemClear(targets, tagged, {"{P1}"}, /*with_sounds=*/false);
+    CHECK(off.anything);
+    CHECK(off.delete_guids.empty() && off.untag_guids.empty());
+    CHECK(off.counts.sounds == 0 && off.counts.attached == 0);
+    CHECK(off.counts.events == 6 && off.counts.rules == 4 && off.counts.markers == 8);
+    CHECK(off.records.size() == 2);
+    for (const ClearRecordWrite& w : off.records) CHECK(w.rules && !w.sounds);
+    CHECK(off.records[0].committed);
+    CHECK(ClearConfirmText(off.counts).find("sound") == std::string::npos);
+    CHECK(ClearDoneText(off.counts).find("sound") == std::string::npos);
+    // Only sound data: nothing to clear without the sounds.
+    const ItemClearPlan only = PlanItemClear({Target("{A}", {}, SoundsRecord({"{S1}"}))}, {Tagged("{S1}", Tag("{A}"))}, {}, false);
+    CHECK(!only.anything && only.records.empty());
+
+    const ItemClearPlan on = PlanItemClear(targets, tagged, {"{P1}"}, /*with_sounds=*/true);
+    CHECK(on.counts.sounds == 3 && on.counts.attached == 1);
+    CHECK(Has(on.delete_guids, "{S1}") && Has(on.delete_guids, "{S3}") && Has(on.delete_guids, "{STRAY}"));
+    CHECK(on.untag_guids.size() == 1 && on.untag_guids[0] == "{P1}");
+    for (const ClearRecordWrite& w : on.records) CHECK(w.sounds);
+    const ItemClearPlan dflt = PlanItemClear(targets, tagged, {"{P1}"});  // the default is this build's (ON in the host tests)
+    CHECK(dflt.counts.sounds == (kWithSounds ? 3 : 0));
+}
+
 int main()
 {
     TestPoolOnlyRecord();
@@ -279,6 +320,7 @@ int main()
     TestNothing();
     TestLibrarySourceGuids();
     TestTexts();
+    TestWithoutSounds();
     if (g_fail) {
         std::printf("%d failure(s)\n", g_fail);
         return 1;

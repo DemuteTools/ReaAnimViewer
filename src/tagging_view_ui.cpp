@@ -33,6 +33,7 @@
 #include "item_rules.h"
 #include "library_icons.h"  // 13-14: the tool glyphs (ToolIcon)
 #include "preset_menu_model.h"
+#include "rav_features.h"  // release: kWithSounds (no sound section in Tagging without it)
 #include "preset_store.h"
 #include "reaper_api.h"
 #include "rule_record.h"
@@ -1164,7 +1165,7 @@ void DrawTaggingStrip(float x, float y, float w, float h)
                             const bool moving = dragging && e.kind == g_drag_ev.kind && e.t == g_drag_ev.t;
                             const float ex = std::floor(x_of(pt)) + 0.5f;
                             DrawEventMark(dl, e, ex, ry, row_h, moving ? WithAlpha(col, 0x40) : col, is_sel && !moving);
-                            DrawSoundStripGlyph(dl, m, e, ex, ry + row_h);  // Epic 13 (13-8)
+                            if constexpr (kWithSounds) DrawSoundStripGlyph(dl, m, e, ex, ry + row_h);  // Epic 13 (13-8)
                         }
                         if (dragging) {  // where it lands: the user's own event
                             double pt = 0.0;
@@ -3870,8 +3871,8 @@ void DrawEventInspector(const TaggingModel& m, const ItemRules& rules, const Sho
     EventActionButton(m, e, act.c_str(), nullptr);
     ImGui::SameLine();
     EventGoButton(m, e, "Go to event##evgo");
-    // Epic 13 (D20): the event's sounds (13-8).
-    DrawEventSoundSection(SoundContextOf(m, rules, e.block), e);
+    // Epic 13 (D20): the event's sounds (13-8). Release: only with the sound library.
+    if constexpr (kWithSounds) DrawEventSoundSection(SoundContextOf(m, rules, e.block), e);
 }
 
 // ---- Story 10-8b: the Smart Detection section -------------------------------------------------------
@@ -4450,7 +4451,7 @@ void DrawStripEmpty(float inner_h)
 // width is that less its 8 px padding each side): the strip's height and its rows use this one value.
 float StripSoundRowHeight()
 {
-    if (GetSoundStore(nullptr).libraries.empty()) return 0.0f;
+    if (!kWithSounds || GetSoundStore(nullptr).libraries.empty()) return 0.0f;  // release: no Sound row without the sounds
     const ImGuiStyle& st = ImGui::GetStyle();
     const float       fh = ImGui::GetFrameHeight();
     const bool        narrow = ImGui::GetContentRegionAvail().x - 2.0f * ui::Dp(8.0f) <
@@ -4574,8 +4575,8 @@ void DrawStripEvent(const TaggingModel& m, const ItemRules& rules, const ShownEv
         std::string hint = f.hint;
         hint += std::string(" < ") + AutoTypeLabel(t) + " shows the type's settings.";
         ui::ClampedText(hint.c_str(), ui::kMuted, 2);
-        // Epic 13 (D20): the event's own sounds (13-8), below (the strip scrolls to them).
-        DrawEventSoundSection(SoundContextOf(m, rules, e.block), e);
+        // Epic 13 (D20): the event's own sounds (13-8), below (the strip scrolls to them). Release: with the sounds only.
+        if constexpr (kWithSounds) DrawEventSoundSection(SoundContextOf(m, rules, e.block), e);
     }
     ImGui::EndChild();
 }
@@ -4623,7 +4624,7 @@ void DrawAutoStrip(const TaggingModel& m, const ItemRules& rules, float strip_h,
             DrawStripEmpty(inner_h);
         }
         // The Sound row, pinned at the bottom of the strip (the same place for every type and event).
-        if (!keys.empty() && sound_h > 0.0f) {
+        if (kWithSounds && !keys.empty() && sound_h > 0.0f) {
             ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), ui::Dp(6.0f) + inner_h - sound_h));
             if (!sound_on) ImGui::BeginDisabled();
             DrawAutoSoundRow(m.item, rules, keys);
@@ -5107,7 +5108,7 @@ void DrawInspector(const ItemRules& rules)
     if (IsAutoBlock(blk)) {
         ImGui::Dummy(ImVec2(0.0f, ui::Dp(2.0f)));
         ui::SubText("A Smart Detection row: its type's settings are in the Smart Detection tab.");
-        DrawRuleSoundSection(SoundContextOf(GetTaggingModel(), rules, b));
+        if constexpr (kWithSounds) DrawRuleSoundSection(SoundContextOf(GetTaggingModel(), rules, b));  // release: with the sounds only
         return;
     }
 
@@ -5213,7 +5214,7 @@ void DrawInspector(const ItemRules& rules)
         }
     }
     // Epic 13 (D20): the rule's sound library (13-8).
-    DrawRuleSoundSection(SoundContextOf(GetTaggingModel(), rules, b));
+    if constexpr (kWithSounds) DrawRuleSoundSection(SoundContextOf(GetTaggingModel(), rules, b));  // release: with the sounds only
 }
 
 // ---- Story 13-26: Clear item data ------------------------------------------------------------------
@@ -5316,10 +5317,13 @@ void DrawClearItemRow(const TaggingModel& m)
         }
         if (busy || nothing) ImGui::EndDisabled();
         ui::ItemTipText(busy      ? "Populate is running."
-                        : nothing ? "Nothing to clear: this item and its linked copies have no rules, events, markers,\n"
-                                    "sound settings or sounds from RAV."
-                                  : "Removes this item's rules, events, markers, sound settings and sounds, and its "
-                                    "linked copies'.\nOne undo step.");
+                        : nothing ? (kWithSounds ? "Nothing to clear: this item and its linked copies have no rules, events, markers,\n"
+                                                   "sound settings or sounds from RAV."
+                                                 : "Nothing to clear: this item and its linked copies have no rules, events or markers\n"
+                                                   "from RAV.")
+                        : kWithSounds ? "Removes this item's rules, events, markers, sound settings and sounds, and its "
+                                        "linked copies'.\nOne undo step."
+                                      : "Removes this item's rules, events and markers, and its linked copies'.\nOne undo step.");
     }
     if (!g_clear.note.empty() && g_clear.note_item == m.item) ui::ToneText(g_clear.note, ui::kMuted, /*wrap=*/true);
 }
@@ -5734,10 +5738,13 @@ void DrawMoreButton(const TaggingModel& m, float side)
         if (ui::MenuEntry("Clear item data...", "1 undo step", false, !busy && !nothing)) ask_clear = true;
         ImGui::PopStyleColor();
         ui::ItemTipText(busy      ? "Populate is running."
-                        : nothing ? "Nothing to clear: this item and its linked copies have no rules, events, markers,\n"
-                                    "sound settings or sounds from RAV."
-                                  : "Removes this item's rules, events, markers, sound settings and sounds, and its "
-                                    "linked copies'.\nOne undo step (it asks first).");
+                        : nothing ? (kWithSounds ? "Nothing to clear: this item and its linked copies have no rules, events, markers,\n"
+                                                   "sound settings or sounds from RAV."
+                                                 : "Nothing to clear: this item and its linked copies have no rules, events or markers\n"
+                                                   "from RAV.")
+                        : kWithSounds ? "Removes this item's rules, events, markers, sound settings and sounds, and its "
+                                        "linked copies'.\nOne undo step (it asks first)."
+                                      : "Removes this item's rules, events and markers, and its linked copies'.\nOne undo step (it asks first).");
         ui::EndMenuPopup();
     }
     if (ask_clear && m.item) {
@@ -5765,7 +5772,7 @@ void DrawFooter(const TaggingModel& m, const ItemRules& rules)
     const int with_rules = m.sel_cancellable;
     // Epic 13 (D20, D9): while the sound footer shows, Populate is the one primary button and Commit a SolidButton.
     const TaggingSoundContext sound_ctx = SoundContextOf(m, rules, g_sel);
-    const bool                sound_footer = SoundFooterVisible(sound_ctx);
+    const bool                sound_footer = kWithSounds && SoundFooterVisible(sound_ctx);  // release: with the sounds only
     // Line 1, the markers: Detect, Commit, Cancel.
     {
         const float w = ImGui::GetContentRegionAvail().x;
@@ -5841,11 +5848,11 @@ void DrawFooter(const TaggingModel& m, const ItemRules& rules)
         }
         // 13-26: Clear item data's outcome.
         if (!g_clear.note.empty() && g_clear.note_item == m.item) add(g_clear.note, ui::kMuted, 5);
-        SoundStatusSegments(sound_ctx, &segs);
+        if constexpr (kWithSounds) SoundStatusSegments(sound_ctx, &segs);  // release
         const float help_w = sound_footer ? ui::Dp(18.0f) + sp : 0.0f;
         const float more_w = fh;
         DrawStatusLine(segs, help_w + more_w + sp);
-        DrawSoundReportPopup();
+        if constexpr (kWithSounds) DrawSoundReportPopup();
         ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetContentRegionMax().x - help_w - more_w));
         if (sound_footer) {
             DrawSoundHelpMark(sound_ctx);
@@ -5936,7 +5943,7 @@ void DrawTaggingPanel(float x, float y, float w, float h)
             // Review 10-10f: the footer's height is computed (the separator's spacing, then its lines: three
             // with the sound footer, two without), so the first frame or the sound footer appearing never
             // pushes it under the panel's edge; last frame's measure only adds to it (same lines).
-            const float sound_rows = SoundFooterHeight(SoundContextOf(m, rules, g_sel));
+            const float sound_rows = kWithSounds ? SoundFooterHeight(SoundContextOf(m, rules, g_sel)) : 0.0f;  // release
             const int   footer_lines = sound_rows > 0.0f ? 3 : 2;
             const float footer_calc = ImGui::GetStyle().ItemSpacing.y + 2.0f * ImGui::GetFrameHeightWithSpacing() + sound_rows;
             const float footer_h = std::max(footer_calc, g_footer_lines == footer_lines ? g_footer_h : 0.0f);
@@ -5957,8 +5964,10 @@ void DrawTaggingPanel(float x, float y, float w, float h)
     ImGui::End();
     ImGui::PopStyleColor(2);
     RunLater();
-    DrawAssignWindow(m);  // 13-15b: the Sound assignment window, over the panel
-    RunPickedSoundGestures();  // 13-8 fix: the sound menus' and the window's picks, after the widgets
+    if constexpr (kWithSounds) {  // release: only with the sound library
+        DrawAssignWindow(m);  // 13-15b: the Sound assignment window, over the panel
+        RunPickedSoundGestures();  // 13-8 fix: the sound menus' and the window's picks, after the widgets
+    }
 }
 
 }  // namespace rav

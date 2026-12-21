@@ -115,6 +115,12 @@ typedef ptrdiff_t GLintptr;
 #define GL_MAX_SAMPLES           0x8D57  // queried once to clamp the MSAA level selector
 #endif
 
+// GL 3.0 float internal format for the skinning palette texture (4 RGBA32F texels per bone,
+// read with texelFetch in the vertex shader). GL_RGBA / GL_FLOAT are GL 1.1.
+#ifndef GL_RGBA32F
+#define GL_RGBA32F               0x8814
+#endif
+
 // ---- Modern-GL function table (X-macro; defined in gl_loader.cpp) ------------
 // Epic 2/3 append rows here (textures, glVertexAttribIPointer, …) without churn.
 

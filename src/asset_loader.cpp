@@ -990,9 +990,8 @@ bool ComputePosedBounds(const SceneSkeleton& skel, const SceneAnimation& clip,
 
     std::vector<glm::mat4> palette(nb, glm::mat4(1.0f));
     std::vector<glm::mat4> global(nb, glm::mat4(1.0f));
-    // The shader clamps ids to [0,127] (only the first 128 matrices are uploaded); also
-    // stay inside this palette for a rig with fewer bones.
-    const int max_id = static_cast<int>(std::min<size_t>(nb, 128)) - 1;
+    // Same clamp as the shader: ids stay inside [0, bone count - 1].
+    const int max_id = static_cast<int>(nb) - 1;
 
     bool seeded = false;
     auto grow = [&](const glm::vec3& p) {

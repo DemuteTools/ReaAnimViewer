@@ -15,7 +15,7 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include "animation.h"    // ComputePose — the per-frame D13 palette (header-only, glm-pure)
-#include "console_log.h"  // LogWarn for the >128-bone palette cap (AC6/§F)
+#include "console_log.h"  // LogWarn (floor/shadow/MSAA/palette allocation failures)
 #include "gl_loader.h"    // modern-GL pointers routed via the #define table
 
 namespace rav {
@@ -33,11 +33,22 @@ layout(location=4) in vec4 a_boneWeights;
 uniform mat4 u_mvp;
 uniform mat4 u_model;       // world position for the specular view vector
 uniform mat3 u_normal;      // transpose(inverse(mat3(model))) — correct under non-uniform scale
-uniform mat4 u_bones[128];  // D13 skinning palette (globalMat * inverseBind) per skeleton
+// D13 skinning palette (globalMat * inverseBind) per skeleton, as a GL_RGBA32F texture of
+// width 4 and height bone_count: row i holds bone i's mat4, one column per texel. A texture
+// instead of a uniform array, so rigs over 128 bones fit (Unreal rigs routinely do); the
+// limit is the GPU's maximum texture height (GL_MAX_TEXTURE_SIZE, at least 1024 rows).
+uniform sampler2D u_bonePalette;
+uniform int  u_boneCount;   // rows in u_bonePalette; ids are clamped to [0, u_boneCount-1]
 uniform int  u_skinned;     // 0 → static path is bit-identical to Epic 2 (AC3)
 out vec3 v_worldpos;
 out vec3 v_normal;
 out vec2 v_uv;
+mat4 bone(int id) {
+    return mat4(texelFetch(u_bonePalette, ivec2(0, id), 0),
+                texelFetch(u_bonePalette, ivec2(1, id), 0),
+                texelFetch(u_bonePalette, ivec2(2, id), 0),
+                texelFetch(u_bonePalette, ivec2(3, id), 0));
+}
 void main() {
     vec3 pos = a_pos;
     vec3 nrm = a_normal;
@@ -45,16 +56,14 @@ void main() {
         // Linear blend skinning (D13): weight-blend the <=4 influencing palette
         // matrices, then transform in mesh-local space BEFORE u_model/u_mvp (the
         // skinned verts are stored un-baked there, §C).
-        // Clamp to [0,127] before indexing: a >128-bone rig (capped at upload, §F)
-        // can carry a global bone id >= 128, and dynamic indexing past u_bones[128]
-        // is undefined behaviour in GLSL. Clamping pins the overflow to the cap so it
-        // degrades to best-effort instead of reading garbage/crashing (AC6). For the
-        // clean <=128-bone fixtures every id is already in range — this is a no-op.
-        ivec4 ids = clamp(a_boneIds, ivec4(0), ivec4(127));
-        mat4 skin = a_boneWeights.x * u_bones[ids.x]
-                  + a_boneWeights.y * u_bones[ids.y]
-                  + a_boneWeights.z * u_bones[ids.z]
-                  + a_boneWeights.w * u_bones[ids.w];
+        // Clamp to [0, u_boneCount-1] before fetching: a malformed id must never read
+        // outside the palette (texelFetch out of range is undefined). For a well-formed
+        // rig every id is already in range, so this is a no-op.
+        ivec4 ids = clamp(a_boneIds, ivec4(0), ivec4(max(u_boneCount - 1, 0)));
+        mat4 skin = a_boneWeights.x * bone(ids.x)
+                  + a_boneWeights.y * bone(ids.y)
+                  + a_boneWeights.z * bone(ids.z)
+                  + a_boneWeights.w * bone(ids.w);
         // aiProcess_LimitBoneWeights trims to 4 WITHOUT renormalizing, so a trimmed
         // vertex sums to <1 (visible shrinkage) and an unrigged vertex sums to 0
         // (collapse to origin). Renormalize when positive; else fall back to identity.
@@ -317,7 +326,8 @@ bool Renderer::Init(std::string& out_error)
     u_view_pos_       = glGetUniformLocation(program_.get(), "u_viewPos");
     u_base_color_tex_ = glGetUniformLocation(program_.get(), "u_baseColorTex");
     u_has_texture_    = glGetUniformLocation(program_.get(), "u_hasTexture");
-    u_bones_          = glGetUniformLocation(program_.get(), "u_bones");
+    u_bone_palette_   = glGetUniformLocation(program_.get(), "u_bonePalette");
+    u_bone_count_     = glGetUniformLocation(program_.get(), "u_boneCount");
     u_skinned_        = glGetUniformLocation(program_.get(), "u_skinned");
     u_light_color_    = glGetUniformLocation(program_.get(), "u_lightColor");
     u_light_dir_      = glGetUniformLocation(program_.get(), "u_lightDir");
@@ -672,16 +682,73 @@ void Renderer::SetAsset(Asset&& asset)
 
     // Size the skinning palette + scratch ONCE here (cold load path) so the per-frame
     // ComputePose never allocates (D2). ComputePose only runs when out_palette.size()
-    // == bones.size(), so size to the FULL bone count; the upload count alone is capped
-    // at 128 in RenderFrame (§E). A rig over the std140 mat4[128] cap warns once here —
-    // not per frame (AC6/§F). Empty skeleton → empty buffers → the static Epic 2 path.
+    // == bones.size(), so size to the FULL bone count. Empty skeleton → empty buffers →
+    // the static Epic 2 path.
     const size_t bone_count = asset_.skeleton.bones.size();
     palette_.assign(bone_count, glm::mat4(1.0f));
     pose_scratch_.assign(bone_count, glm::mat4(1.0f));
-    if (bone_count > 128)
-        LogWarn("skeleton has %zu bones, exceeding the 128-bone palette cap - only the "
-                "first 128 are uploaded; vertices bound to bones beyond 128 are clamped "
-                "to the cap and may render incorrectly (robust remap is post-MVP)", bone_count);
+    ResizeBonePalette(static_cast<int>(bone_count));
+}
+
+void Renderer::ResizeBonePalette(int bone_count)
+{
+    // The palette texture: width 4 (one RGBA32F texel per mat4 column), one row per bone.
+    // (Re)allocated only when the row count changes (cold path: SetAsset), so RenderFrame
+    // only overwrites its contents (D2). No bones → no texture (static asset).
+    if (bone_count <= 0) {
+        bone_palette_tex_  = GpuImage();
+        bone_palette_rows_ = 0;
+        return;
+    }
+    if (bone_palette_tex_.get() && bone_palette_rows_ == bone_count) return;
+
+    // Any failure below → no texture, rows 0 → skin_valid stays false → unposed draw.
+    bone_palette_tex_  = GpuImage();
+    bone_palette_rows_ = 0;
+
+    GLint max_rows = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_rows);
+    if (bone_count > max_rows) {
+        LogWarn("skeleton has %d bones, more than this GPU's palette limit (%d) - the model "
+                "draws unposed", bone_count, static_cast<int>(max_rows));
+        return;
+    }
+
+    GpuImage tex;
+    glGenTextures(1, tex.addr());
+    if (!tex.get()) {
+        LogWarn("skinning palette texture could not be created - the model draws unposed");
+        return;
+    }
+    for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; ++i) {}  // drain (bounded: a lost context can report errors forever), so the check below sees only this upload
+    glActiveTexture(GL_TEXTURE0 + kBonePaletteUnit);
+    glBindTexture(GL_TEXTURE_2D, tex.get());
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 4, bone_count, 0, GL_RGBA, GL_FLOAT, nullptr);
+    const GLenum alloc_err = glGetError();
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE0);
+    if (alloc_err != GL_NO_ERROR) {
+        LogWarn("skinning palette texture (%d bones) could not be allocated (GL error 0x%04X) - "
+                "the model draws unposed", bone_count, static_cast<unsigned>(alloc_err));
+        return;   // tex released here
+    }
+    bone_palette_tex_  = std::move(tex);
+    bone_palette_rows_ = bone_count;
+}
+
+void Renderer::BindBonePalette()
+{
+    // Unit kBonePaletteUnit is reserved for the palette (units 0-3 carry the material maps
+    // and the floor's shadow map), so binding it does not disturb any other sampler.
+    glActiveTexture(GL_TEXTURE0 + kBonePaletteUnit);
+    glBindTexture(GL_TEXTURE_2D, bone_palette_tex_.get());
+    glActiveTexture(GL_TEXTURE0);
+    glUniform1i(u_bone_palette_, kBonePaletteUnit);
+    glUniform1i(u_bone_count_, bone_palette_rows_);
 }
 
 void Renderer::ResetCamera()
@@ -873,6 +940,7 @@ void Renderer::RenderFrame(float anim_time_seconds, bool loop, int width, int he
     // alloc, D2); it no-ops on a size mismatch, leaving palette_ stale, so pose_valid
     // gates whether any mesh is allowed to draw skinned this frame (§E / AC7).
     bool pose_valid = false;
+    bool skin_valid = false;   // pose_valid AND a palette texture sized to the rig
     if (!asset_.skeleton.bones.empty() && !asset_.animations.empty()) {
         const SceneAnimation& clip = asset_.animations[0];
         float t = anim_time_seconds;
@@ -892,12 +960,22 @@ void Renderer::RenderFrame(float anim_time_seconds, bool loop, int width, int he
         const size_t nb_bones = asset_.skeleton.bones.size();
         pose_valid = (!palette_.empty() && palette_.size() == nb_bones &&
                       clip.channels.size() == nb_bones);
-        if (pose_valid) {
-            const GLsizei nb = std::min<GLsizei>(static_cast<GLsizei>(palette_.size()), 128);
-            glUniformMatrix4fv(u_bones_, nb, GL_FALSE, glm::value_ptr(palette_[0]));
+        // Skin only when the palette texture matches the rig (a failed texture alloc in
+        // SetAsset → the meshes draw unposed, the skeleton overlay is unaffected).
+        skin_valid = pose_valid && bone_palette_tex_.get() &&
+                     static_cast<size_t>(bone_palette_rows_) == nb_bones;
+        if (skin_valid) {
+            // Overwrite the whole palette texture (sized in SetAsset): glm::mat4 is 16
+            // contiguous column-major floats, i.e. exactly one 4-texel RGBA32F row per bone.
+            glActiveTexture(GL_TEXTURE0 + kBonePaletteUnit);
+            glBindTexture(GL_TEXTURE_2D, bone_palette_tex_.get());
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 4, bone_palette_rows_, GL_RGBA, GL_FLOAT,
+                            glm::value_ptr(palette_[0]));
+            glActiveTexture(GL_TEXTURE0);
         }
         last_pose_valid_ = pose_valid && pose_scratch_.size() == nb_bones;  // spec 10-3c
     }
+    BindBonePalette();   // the shadow depth pass skins from it too
 
     // ---- Shadow depth pass (Story 6.5.4) ------------------------------------
     // Render the model's depth from the light's POV into the offscreen depth FBO, so the
@@ -929,7 +1007,7 @@ void Renderer::RenderFrame(float anim_time_seconds, bool loop, int width, int he
         glUniformMatrix4fv(u_mvp_, 1, GL_FALSE, glm::value_ptr(light_space_ * model));
         for (const SceneMesh& mesh : asset_.meshes) {
             BindMeshAttribs(mesh);
-            glUniform1i(u_skinned_, (pose_valid && mesh.skinned) ? 1 : 0);
+            glUniform1i(u_skinned_, (skin_valid && mesh.skinned) ? 1 : 0);
             glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(mesh.indexCount),
                            GL_UNSIGNED_INT, nullptr);
         }
@@ -949,11 +1027,12 @@ void Renderer::RenderFrame(float anim_time_seconds, bool loop, int width, int he
 
     // ---- Visible mesh pass --------------------------------------------------
     // Re-bind the mesh program + VAO (DrawFloor switched both) and restore the visible
-    // u_mvp (the depth pass overwrote it). The other shared uniforms + the palette persist
-    // on the program object across the floor pass, so they need no re-upload.
+    // u_mvp (the depth pass overwrote it). The other shared uniforms persist on the
+    // program object across the floor pass; the palette texture is re-bound to its unit.
     glUseProgram(program_.get());
     glBindVertexArray(vao_.get());
     glUniformMatrix4fv(u_mvp_, 1, GL_FALSE, glm::value_ptr(mvp));
+    BindBonePalette();
 
     // Spec 10-3c -- Skeleton mode (model alpha < 1): a depth-only prepass of the meshes, then
     // the colour pass blended at that alpha, keeping only the nearest surface (GL_LEQUAL, depth
@@ -964,7 +1043,7 @@ void Renderer::RenderFrame(float anim_time_seconds, bool loop, int width, int he
         glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
         for (const SceneMesh& mesh : asset_.meshes) {
             BindMeshAttribs(mesh);
-            glUniform1i(u_skinned_, (pose_valid && mesh.skinned) ? 1 : 0);
+            glUniform1i(u_skinned_, (skin_valid && mesh.skinned) ? 1 : 0);
             glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(mesh.indexCount),
                            GL_UNSIGNED_INT, nullptr);
         }
@@ -983,8 +1062,9 @@ void Renderer::RenderFrame(float anim_time_seconds, bool loop, int width, int he
         BindMeshAttribs(mesh);
         // The skinned/static choice rides on u_skinned alone: when 0, the shader's skinning
         // branch is dead and a static mesh is bit-identical to Epic 2 (AC3). Skin only when
-        // the pose computed cleanly this frame (clip-less / no-op → static, §E / AC7).
-        glUniform1i(u_skinned_, (pose_valid && mesh.skinned) ? 1 : 0);
+        // skin_valid: the pose computed cleanly this frame (clip-less / no-op → static,
+        // §E / AC7) AND the palette texture matches the rig (else the mesh draws unposed).
+        glUniform1i(u_skinned_, (skin_valid && mesh.skinned) ? 1 : 0);
 
         const SceneMaterial& mat = asset_.materials[mesh.materialIdx];
         glUniform3fv(u_base_color_,     1, glm::value_ptr(mat.baseColorFactor));
@@ -1065,6 +1145,8 @@ void Renderer::Shutdown()
     asset_   = Asset();
     program_ = GpuProgram();
     vao_     = GpuVertexArray();
+    bone_palette_tex_  = GpuImage();   // skinning palette texture
+    bone_palette_rows_ = 0;
 
     // Story 6.5.4 — release the floor program/buffers and the shadow FBO + depth texture
     // (RAII frees them while the context is current; NFR-R3 symmetric teardown). Reset the

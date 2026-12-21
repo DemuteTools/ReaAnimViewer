@@ -226,6 +226,12 @@ private:
     // Re-points the shared VAO's attributes (pos/normal/uv + bone ids/weights) at this
     // mesh's VBO/IBO — the per-mesh setup shared by the depth pass and the visible pass.
     void BindMeshAttribs(const SceneMesh& mesh);
+    // (Re)allocates the skinning palette texture (GL_RGBA32F, 4 x bone_count) when the row
+    // count changes; frees it for 0 bones. Cold path only (SetAsset).
+    void ResizeBonePalette(int bone_count);
+    // Binds the palette texture to kBonePaletteUnit and sets u_bonePalette / u_boneCount on
+    // the mesh program (which must be in use).
+    void BindBonePalette();
 
     GpuProgram     program_;
     GpuVertexArray vao_;
@@ -237,6 +243,14 @@ private:
     // RenderFrame stays allocation-free (D2). Empty for a static asset.
     std::vector<glm::mat4> palette_;
     std::vector<glm::mat4> pose_scratch_;
+    // GPU copy of palette_: a GL_RGBA32F texture, width 4 (one texel per mat4 column), one
+    // row per bone, so rigs over 128 bones skin (no uniform-array cap); the limit is the
+    // GPU's maximum texture height (GL_MAX_TEXTURE_SIZE, at least 1024 rows). Sized in SetAsset,
+    // contents overwritten each frame. Bound to texture unit kBonePaletteUnit (units 0-3
+    // carry the material maps and the floor's shadow map).
+    static constexpr int kBonePaletteUnit = 4;
+    GpuImage               bone_palette_tex_;
+    int                    bone_palette_rows_ = 0;
 
     // view_/view_pos_/view_proj_ are DERIVED from cam_ each frame in RenderFrame (a
     // drag moves the camera). Only the projection is cached across frames and rebuilt
@@ -258,7 +272,8 @@ private:
     int u_view_pos_      = -1;
     int u_base_color_tex_ = -1;  // sampler2D bound to texture unit 0
     int u_has_texture_   = -1;   // 0 → flat factor (textureless / failed-resolve)
-    int u_bones_         = -1;   // mat4[128] skinning palette (D13); -1 if driver elides
+    int u_bone_palette_  = -1;   // sampler2D: skinning palette texture (D13), unit kBonePaletteUnit
+    int u_bone_count_    = -1;   // palette rows; the shader clamps bone ids to [0, count-1]
     int u_skinned_       = -1;   // 0 → static Epic 2 path (bit-identical), 1 → skin in shader
 
     // Story 6.5.1 — lighting + normal-map uniforms. All non-fatal on -1 (driver may

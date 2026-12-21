@@ -25,6 +25,10 @@ ReaAnimViewer is a native REAPER extension (a `.dll`, plus a small video FX that
 
 ---
 
+## What's New in 0.4.2
+
+- **Fix:** characters with more than 128 bones (Unreal rigs, for instance) draw correctly: the mesh follows the skeleton again, and the floor sits at the feet instead of the knees.
+
 ## What's New in 0.4.1
 
 New since 0.4.0:
@@ -46,6 +50,7 @@ New in 0.4.0 (since 0.2.2):
 
 ## Table of Contents
 
+- [What's New in 0.4.2](#whats-new-in-042)
 - [What's New in 0.4.1](#whats-new-in-041)
 - [Installation](#installation)
   - [Install with the Demute Reaper Toolkit (easiest)](#install-with-the-demute-reaper-toolkit-easiest)

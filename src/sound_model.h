@@ -197,6 +197,9 @@ struct SoundSource {
     // (as in REAPER, the item's gain sits on what it plays). Kept when the Sound becomes a file (User
     // Library), so a later detection on the file still starts from it. An item Sound reads its live item.
     double          item_db = 0.0;
+    // A generated sound's name in the footstep model ("hollow"): Populate makes a new file for each event, the Sound's own
+    // file is only its example (sound_generate.h). "" = none.
+    std::string     gen;
 };
 
 // 13-73: how a Sound's variations get their Left / Right side, in time order.

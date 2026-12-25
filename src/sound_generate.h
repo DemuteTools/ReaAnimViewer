@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: MIT
+//
+// Generated Sounds: a File Sound whose source names a generated sound (SoundSource::gen, "hollow") is not played from its
+// file. Populate makes a new WAV for each event, from the event's strength, in the project's media folder. The Sound's own
+// file is an example, heard in the Library. Everything else (Switches, tracks, follow) is any File Sound's.
+//
+// The model is optional: <REAPER resource folder>/ReaAnimViewer/Models/Footsteps holds footsteps.onnx (the network),
+// footsteps.dat (footstep_synth.h), onnxruntime.dll (runs it, on the processor) and <gen>.wav (the examples).
+
+#pragma once
+
+#ifdef _WIN32
+
+#include <functional>
+#include <string>
+
+#include "reaper_api.h"
+
+namespace rav {
+
+// The example file of a generated sound (it may not exist: the model is not installed).
+std::string GeneratedExamplePath(const std::string& gen);
+
+// One new sound, written to the project's media folder: its path. `force`: FootstepForce. About a second or more: `tick`
+// is called along the way (the busy card), Esc stops it and every later one of the same gesture. False: `why`.
+bool GenerateSound(ReaProject* proj, const std::string& gen, double force, const std::function<void()>& tick, std::string* path,
+                   std::string* why);
+
+// Unload: the network and its DLL are let go.
+void QuitSoundGenerate();
+
+}  // namespace rav
+
+#endif  // _WIN32

@@ -345,7 +345,7 @@ void CancelLive()
 
 bool SameSource(const SoundSource& a, const SoundSource& b)
 {
-    return a.kind == b.kind && a.item_guid == b.item_guid && a.asset.last_path == b.asset.last_path;
+    return a.kind == b.kind && a.item_guid == b.item_guid && a.asset.last_path == b.asset.last_path && a.gen == b.gen;
 }
 
 // The file a File Sound's panel watches: the one read, else (missing) its last path.

@@ -143,6 +143,8 @@ void SetPlaceItemFinder(MediaItem* (*finder)(const std::string& guid));
 void PlaceBatch(bool on);
 // REAPER's "copy imported media to project folder" preference (spike 13-0 D: copyimpmedia).
 bool ReadCopyImportedMedia();
+// The project's media folder (REAPER's default one while the project is not saved).
+std::string ProjectMediaFolder(ReaProject* proj);
 // The path a file is placed from in `proj` (Antho 2026-10-12, 13-11): with copyimpmedia on, its copy
 // in the project media folder (GetProjectPathEx), made the first time (a copy already there of the
 // same size is reused; a different file of that name gives "name-001.ext"...); else, or when the file

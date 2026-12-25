@@ -20,6 +20,7 @@
 #include "library_user_ui.h"
 #include "sound_audition.h"  // Epic 13 (D20): each sound module resolves its own functions
 #include "sound_follow.h"
+#include "sound_generate.h"
 #include "sound_peaks.h"
 #include "sound_place.h"
 #include "sound_populate.h"
@@ -311,6 +312,7 @@ extern "C" REAPER_PLUGIN_DLL_EXPORT int REAPER_PLUGIN_ENTRYPOINT(
         QuitLibraryMedia();
         // 13-55 -- the one peak reader's thread (Sound panel, Edit, Media Explorer).
         QuitSoundPeaks();
+        QuitSoundGenerate();
         // 13-11 -- the User Library timer and the Locate worker.
         QuitLibraryUser();
         QuitReaperToast();  // 13-68

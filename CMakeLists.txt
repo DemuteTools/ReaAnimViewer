@@ -328,6 +328,8 @@ if(WIN32)
             src/ravlib.cpp
             src/library_sync.cpp
             src/sound_home_plan.cpp
+            src/footstep_synth.cpp          # generated footsteps
+            src/sound_generate.cpp
             src/sound_tracks.cpp
             src/sound_tracks_plan.cpp
     )
@@ -344,7 +346,8 @@ if(WIN32)
         "${assimp_SOURCE_DIR}/contrib/rapidjson/include"
         "${stb_SOURCE_DIR}"      # stb_image.h — SYSTEM so it can't trip /W3 /permissive-
         "${imgui_SOURCE_DIR}"
-        "${imgui_SOURCE_DIR}/backends")
+        "${imgui_SOURCE_DIR}/backends"
+        "${CMAKE_SOURCE_DIR}/extern/onnxruntime")  # the C API header only: its DLL comes with the footstep model
     # comdlg32: GetOpenFileNameW — the native "choose a model" dialog (Story 2.1).
     # imgui: vendored in-viewport tool UI (Story 6.5.3 rev).
     # ole32 + uuid: IFileOpenDialog, the "Locate textures..." folder picker (issue #1); shell32:

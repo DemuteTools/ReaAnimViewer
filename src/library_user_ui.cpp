@@ -59,6 +59,7 @@
 #include "library_view_ui.h"
 #include "media_db.h"
 #include "ravlib.h"
+#include "sound_generate.h"
 #include "sound_peaks.h"
 #include "sound_place.h"
 #include "sound_place_plan.h"
@@ -481,6 +482,12 @@ std::string ResolvedPath(const AssetIdentity& a, bool* unsettled = nullptr)
 std::string SoundFilePath(const SoundSource& s, bool* unsettled = nullptr)
 {
     if (unsettled) *unsettled = false;
+    if (!s.gen.empty()) {  // a generated sound: its example, installed with the model
+        const std::string example = GeneratedExamplePath(s.gen);
+        const Disk        st = DiskState(example, nullptr);
+        if (unsettled) *unsettled = st == Disk::Unknown;
+        return st == Disk::Yes ? example : std::string();
+    }
     RefreshCaches();
     std::string path = ResolvedPath(s.asset, unsettled);
     if (path.empty() && !s.item_guid.empty()) {

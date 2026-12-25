@@ -1285,6 +1285,13 @@ bool ReadCopyImportedMedia()
     return (std::atoi(buf) & 1) != 0;
 }
 
+std::string ProjectMediaFolder(ReaProject* proj)
+{
+    char buf[4096] = {};
+    if (f_project_path) f_project_path(proj, buf, sizeof(buf));
+    return buf;
+}
+
 std::string FileForProject(ReaProject* proj, const std::string& path)
 {
     namespace fs = std::filesystem;

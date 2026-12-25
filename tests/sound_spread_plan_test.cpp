@@ -105,7 +105,7 @@ int main()
             l.uid = "l";
             std::vector<SoundNode> kn = n;
             for (SoundNode& x : kn)
-                if (x.type == SoundNodeType::Sound) x.sound.keep_rate = true;
+                if (x.type == SoundNodeType::Sound) x.sound.keep_rate = true, x.sound.source.gen = "hollow";
             SetLibraryContent(l, kn);
             st.libraries.push_back(l);
             SwitchGroup g;
@@ -120,6 +120,9 @@ int main()
             int keep = 0;
             for (const SoundNode& x : back.libraries[0].nodes) keep += x.type == SoundNodeType::Sound && x.sound.keep_rate ? 1 : 0;
             CHECK(keep == 6);
+            int gen = 0;  // a generated sound's name too
+            for (const SoundNode& x : back.libraries[0].nodes) gen += x.sound.source.gen == "hollow" ? 1 : 0;
+            CHECK(gen == 6);
         }
         // The piles: touching items apart (cut end to end), members top first.
         std::vector<AttachItem> f;

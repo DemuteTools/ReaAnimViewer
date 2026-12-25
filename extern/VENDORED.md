@@ -41,6 +41,17 @@ immediately, no `git submodule update --init` required.
 
 Used only by `rav_video_fx.clap` (`src/fx/rav_video_fx_clap.cpp`), included as a **SYSTEM** include so it cannot trip `/W3 /permissive-`. Header-only: no library, no runtime dependency. Introduced by Story 11-1 (Epic 11, CLAP chosen over VST3 by spike 11-0).
 
+## extern/onnxruntime/ (ONNX Runtime 1.23.2 C API headers: the generated footsteps)
+
+| Field | Value |
+|---|---|
+| Upstream | https://github.com/microsoft/onnxruntime |
+| License | MIT (see `extern/onnxruntime/LICENSE`) |
+| Pinned tag | `v1.23.2` |
+| Delivery | `onnxruntime_c_api.h` and `onnxruntime_ep_c_api.h` from the release zip (`onnxruntime-win-x64-1.23.2.zip`) |
+
+Headers only: nothing is linked. `src/sound_generate.cpp` loads `onnxruntime.dll` at run time from the optional footstep model's folder, so RAV has no new dependency without it. Included as a **SYSTEM** include.
+
 ## GLM 1.0.3 (matrix math — FetchContent pin, not in-tree)
 
 | Field | Value |

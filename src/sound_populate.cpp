@@ -26,7 +26,9 @@
 #include "asset_cache.h"
 #include "asset_loader.h"
 #include "busy_progress_ui.h"  // 13-59: the busy card of a long gesture
+#include "auto_detect.h"  // generated footsteps: an event's kind
 #include "event_list.h"
+#include "footstep_synth.h"
 #include "item_rules.h"
 #include "library_user_ui.h"  // 13-11: File Sounds are placed straight from their file
 #include "ravlib.h"
@@ -36,6 +38,7 @@
 #include "sound_draw.h"
 #include "sound_entries.h"
 #include "sound_follow_plan.h"
+#include "sound_generate.h"
 #include "sound_peaks.h"  // 13-25: sync points measured at placement
 #include "sound_place.h"
 #include "sound_place_plan.h"
@@ -235,6 +238,8 @@ struct PopOpts {
     double      t = 0.0;
     // 13-19: told before each of the item's events (handled so far, the item's count). Optional.
     std::function<void(int, int)> on_event;
+    // A Reshuffle: the generated sounds are made again (they have no other variation to draw).
+    bool regenerate = false;
     // 13-68 (Antho 2026-10-18): the draws carried from item to item of one gesture, items in time order, so
     // avoid-repeat holds across separate animation items (three Jump clips, one FS L each, drew 2, 2, 1). Optional.
     std::map<std::string, std::vector<int>>* carry = nullptr;
@@ -528,6 +533,59 @@ bool InSyncScope(MediaItem* it, const SoundStore& store, const SyncRun& run, Pla
     return false;
 }
 
+// What a generated footstep does on each event of a rule. The model only makes whole steps: with heel and toe marked
+// apart, the heel gets the step and the toe that follows it nothing (Covered); a toe landing alone gets the step.
+enum class FootstepUse { Step, Covered, NotAStep };
+struct FootstepEvent {
+    std::string rid;
+    double      t = 0.0;
+    FootstepUse use = FootstepUse::Step;
+    double      force = 0.5;
+};
+constexpr double kHeelToToeS = 0.4;  // a toe this soon after its foot's heel is the same step
+
+std::vector<FootstepEvent> FootstepEventsOf(const std::vector<ShownEvent>& shown, const std::vector<Block>& blocks)
+{
+    struct Contact {
+        double t;
+        char   side;
+    };
+    std::vector<Contact>       heels;
+    std::vector<FootstepEvent> out;
+    for (int pass = 0; pass < 2; ++pass)  // the heels first
+        for (const ShownEvent& e : shown) {
+            if ((e.kind != ShownKind::Detected && e.kind != ShownKind::User) || e.block < 0 ||
+                static_cast<size_t>(e.block) >= blocks.size())
+                continue;
+            const Block& b = blocks[static_cast<size_t>(e.block)];
+            AutoKind     kind = AutoKind::Step;
+            char         side = 'B';
+            const bool   known = AutoBlockKind(b, &kind, &side);
+            if (pass == 0) {
+                if (known && b.enabled && (kind == AutoKind::Heel || kind == AutoKind::LandHeel)) heels.push_back({e.t, side});
+                continue;
+            }
+            FootstepEvent f;
+            f.rid = b.rid;
+            f.t = e.t;
+            const AutoType type = AutoTypeOfKind(kind);
+            if (known && type != AutoType::Step && type != AutoType::Land) f.use = FootstepUse::NotAStep;
+            if (known && (kind == AutoKind::Toe || kind == AutoKind::LandToe))
+                for (const Contact& h : heels)
+                    if (h.side == side && e.t >= h.t && e.t - h.t <= kHeelToToeS) f.use = FootstepUse::Covered;
+            if (known) f.force = FootstepForce(e.strength, type == AutoType::Land);  // a bone rule: no known scale, the middle
+            out.push_back(f);
+        }
+    return out;
+}
+
+FootstepEvent FootstepUseAt(const std::vector<FootstepEvent>& events, const std::string& rid, double t)
+{
+    for (const FootstepEvent& e : events)
+        if (e.rid == rid && std::fabs(e.t - t) < 1e-6) return e;
+    return FootstepEvent();
+}
+
 // One item: prune, draw, place / replace / remove, write its record. `events` counts the events
 // handled.
 void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, SoundReport& rep, int* events)
@@ -617,8 +675,10 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
     };
 
     // The events and their passes: the one list the follow (13-9) also reads (SoundEventsOf).
-    const std::vector<FollowEvent> sound_events =
-        SoundEventsOf(BuildEventList(det.events, det.rules.events, blocks.size()), blocks, det.map);
+    const std::vector<ShownEvent>  shown = BuildEventList(det.events, det.rules.events, blocks.size());
+    const std::vector<FollowEvent> sound_events = SoundEventsOf(shown, blocks, det.map);
+    // What a generated footstep needs of each event (the model makes whole steps).
+    const std::vector<FootstepEvent> footsteps = FootstepEventsOf(shown, blocks);
     const int n_events = static_cast<int>(sound_events.size());
     int       handled = 0;
     // Resilience (Antho 2026-10-19, "not resilient to timeline manipulations"): the record brought back in line with the
@@ -825,6 +885,12 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
             for (const ResolvedSound& s : r.sounds) {
                 const SoundNode* n = FindNode(*lib, s.node);
                 if (!n) continue;
+                if (!n->sound.source.gen.empty()) {
+                    const FootstepUse use = FootstepUseAt(footsteps, rid, e.t).use;
+                    if (use == FootstepUse::NotAStep)
+                        say(ReportKind::NoSound, NodeName(n) + ": generated footsteps are for steps and landings only", n->uid);
+                    if (use != FootstepUse::Step) continue;  // Covered: the heel's sound has the toe in it
+                }
                 if (s.missing) {
                     say(ReportKind::Missing,
                         n->sound.source.kind == SoundSourceKind::File ? "File not found: " + n->sound.source.asset.name
@@ -1111,7 +1177,11 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
                 if (hand_any) ++(over_any ? o.sync->counts->overwritten : o.sync->counts->kept);
             }
         };
-        for (const SlotStep& step : o.fill_passes ? PlanPassFill(desired, existing) : PlanEventSlots(desired, existing)) {
+        for (SlotStep step : o.fill_passes ? PlanPassFill(desired, existing) : PlanEventSlots(desired, existing)) {
+            if (o.regenerate && step.act == SlotAction::Keep) {
+                const SoundNode* kept = FindNode(*lib, desired[static_cast<size_t>(step.desired)].node);
+                if (kept && !kept->sound.source.gen.empty()) step.act = SlotAction::SetVariation;
+            }
             if (o.sync) {  // 13-35: Sync keeps the draw: no new sound, none removed, no node replaced by another
                 const SyncStep sa = SyncStepAction(step.act, sync_touches(step));
                 if (sa == SyncStep::Skip) continue;
@@ -1192,7 +1262,16 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
             MediaTrack*              pile_layer = nullptr;  // 13-16 B5: an NVK pile's layer track
             std::vector<MediaTrack*> home_others;
             const FileSoundTarget*        file = nullptr;
-            if (PlaysFromFile(*n)) {  // readied once per gesture, when first placed
+            FileSoundTarget               made;  // a generated sound: its own new file
+            if (!n->sound.source.gen.empty()) {
+                std::string why;
+                if (!GenerateSound(nullptr, n->sound.source.gen, FootstepUseAt(footsteps, rid, e.t).force,
+                                   [&] { BusyStep(at, n_events); }, &made.path, &why)) {
+                    AddLine(rep, ReportKind::Missing, why, n->uid, guid, e.t);
+                    continue;
+                }
+                file = &made;
+            } else if (PlaysFromFile(*n)) {  // readied once per gesture, when first placed
                 auto ft = file_targets.find(n->uid);
                 if (ft == file_targets.end()) {
                     FileSoundTarget t;
@@ -1954,6 +2033,7 @@ SoundReport ReshuffleItems(const std::vector<MediaItem*>& items)
             BusyScope      busy("Reshuffling sounds");  // 13-59
             PopOpts o;
             o.only_populated = true;
+            o.regenerate = true;
             o.report_replaced = false;
             std::map<std::string, std::vector<int>> carried;  // 13-68: avoid-repeat across the items
             o.carry = &carried;
@@ -2004,6 +2084,7 @@ SoundReport ReshuffleEvents(const std::vector<ReshuffleEvent>& events, const std
                     if (e.item != it) continue;
                     PopOpts o;
                     o.only_populated = true;
+                    o.regenerate = true;
                     o.report_replaced = false;
                     o.carry = &carried;
                     o.counts = counts;

@@ -406,6 +406,11 @@ add_executable(sync_rows_test sync_rows_test.cpp ../src/sync_rows.cpp ../src/lib
 target_link_libraries(sync_rows_test PRIVATE Threads::Threads)
 target_include_directories(sync_rows_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 add_test(NAME sync_rows COMMAND sync_rows_test)
+# src/footstep_synth.h (generated footsteps: the math around the network)
+add_executable(footstep_synth_test footstep_synth_test.cpp ../src/footstep_synth.cpp)
+target_include_directories(footstep_synth_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+add_test(NAME footstep_synth COMMAND footstep_synth_test)
+
 # src/sound_home_plan.h (a placed sound goes with the sounds most like it)
 add_executable(sound_home_plan_test sound_home_plan_test.cpp ../src/sound_home_plan.cpp ../src/sound_tracks_plan.cpp ../src/ravlib.cpp ../src/sound_entries.cpp ../src/library_tree_edit.cpp ../src/sound_switch.cpp ../src/media_db.cpp ../src/sound_record.cpp ../src/sound_zones.cpp ../src/rule_record.cpp)
 target_link_libraries(sound_home_plan_test PRIVATE Threads::Threads)

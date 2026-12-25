@@ -7,6 +7,8 @@
 
 #include "tagging_assign_ui.h"
 
+#include "library_user_ui.h"
+
 #ifdef _WIN32
 
 #include <algorithm>
@@ -2108,7 +2110,7 @@ void DrawDetails(const Frame& f)
     if (item_row) return;
     DrawPlays(f, sel, f.keyed);
     if (sel.size() == 1) DrawLadder(f, first);
-    if (f.keyed) return;
+    if (!f.keyed && first.lib) DrawSeparateTracks(std::string(first.lib->uid));
 }
 
 // ---- Overview -----------------------------------------------------------------------------------------------

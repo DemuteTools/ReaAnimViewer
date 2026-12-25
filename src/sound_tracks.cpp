@@ -346,19 +346,17 @@ MediaTrack* NewHomeAnchor(ReaProject* proj, const HomeRequest& req, const std::s
     return at;
 }
 
-// The track the user named as this library's "Lands in": a folder named so, else any track (it becomes a folder at its
-// first child), else a new folder at the bottom.
+// The track the user named as this library's "Lands in": a folder named so, else any track (nullptr when there is none).
 MediaTrack* LandsInTrack(ReaProject* proj, const std::string& name)
 {
     MediaTrack* plain = nullptr;
-    const int   n = CountTracks(proj);
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0, n = CountTracks(proj); i < n; ++i) {
         MediaTrack* t = GetTrack(proj, i);
         if (!t || TrackName(t) != name) continue;
         if (DepthOf(t) >= 1.0) return t;
         if (!plain) plain = t;
     }
-    return plain ? plain : AddTrackAt(proj, n, name);
+    return plain;
 }
 
 }  // namespace
@@ -491,7 +489,24 @@ MediaTrack* HomeTrackFor(ReaProject* proj, const HomeRequest& req, std::vector<M
         else if (others) others->push_back(t);
     }
     if (home || !CanMakeTracks()) return home;
-    if (!req.lands_in.empty()) return AddChildTrack(proj, LandsInTrack(proj, req.lands_in), req.name);
+    if (!req.lands_in.empty()) {
+        // Inside the track the user named (it becomes a folder at its first child). Named like the sounds' own track, it is
+        // that track, unless the user already made it a folder. One that holds placed sounds stays a track: the new one goes
+        // beside it.
+        MediaTrack* in = LandsInTrack(proj, req.lands_in);
+        const bool  own = req.name == req.lands_in;
+        if (in && DepthOf(in) < 1.0) {
+            const bool holds = std::any_of(g_placed_item.begin(), g_placed_item.end(),
+                                           [in](MediaItem* it) { return GetMediaItem_Track(it) == in; });
+            if (own) return in;
+            if (holds) return AddSiblingTrackAfter(proj, BesideAnchor(proj, in, LanesOf(proj, HomeMarkOf(in))), req.name);
+        }
+        if (in) return AddChildTrack(proj, in, req.name);
+        if (!own) {
+            in = AddTrackAt(proj, CountTracks(proj), req.lands_in);
+            return in ? AddChildTrack(proj, in, req.name) : nullptr;
+        }
+    }
     const std::vector<std::string> like = RankHomes(placed, req.kind, {"lib"});
     MediaTrack*                    after = NewHomeAnchor(proj, req, like.empty() ? std::string() : like.front());
     return after ? AddSiblingTrackAfter(proj, after, req.name) : AddTrackAt(proj, CountTracks(proj), req.name);

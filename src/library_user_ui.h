@@ -117,6 +117,8 @@ void DrawLibraryLocateStatus();
 // 13-50 (13-7b review): a missing File Sound's [Locate file...] [Locate in a folder...] (the status
 // and Cancel while a scan runs). The one place they are drawn: the Sound panel's red Source line.
 void DrawLocateButtons(const std::string& lib_uid, const std::string& node_uid);
+// The Tagging view's Tracks section for a library: "Separate tracks for each". Call it last: a click replaces the store.
+void DrawSeparateTracks(const std::string& lib_uid);
 // Lists the folder again and forgets the found / missing files.
 void RefreshUserLibraries();
 std::string UserLibraryFolderText();

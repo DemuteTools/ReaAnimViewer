@@ -2969,13 +2969,13 @@ namespace {
 PickedGestures g_tracks_picks;
 
 // "Separate tracks for each": one toggle per Switch group of the library. One undo point per click.
-void DrawSeparateRow(const SoundStore& st, const SoundLibrary& lib)
+bool SeparateRow(const SoundStore& st, const SoundLibrary& lib)
 {
     const std::vector<std::string> on = SeparateGroups(lib);
     std::vector<const SwitchGroup*> groups;
     for (const std::string& uid : GroupsUsed(lib))
         if (const SwitchGroup* g2 = FindGroup(st, uid)) groups.push_back(g2);
-    if (groups.empty()) return;
+    if (groups.empty()) return false;
     ui::ToneText("Separate tracks for each", ui::kMuted);
     ImGui::SameLine();
     ui::HelpMark("##septip",
@@ -2994,9 +2994,24 @@ void DrawSeparateRow(const SoundStore& st, const SoundLibrary& lib)
             });
         }
     }
+    return true;
 }
 
 }  // namespace
+
+void DrawSeparateTracks(const std::string& lib_uid)
+{
+    const SoundStore&   store = GetSoundStore(nullptr);
+    const SoundLibrary* lib = FindLibrary(store, lib_uid);
+    if (!lib || lib->attached) return;
+    ui::Section sec;
+    if (ui::BeginSection(sec, "Tracks")) {
+        ui::ToneText("Move the sounds in REAPER as you like: the next ones follow.", ui::kMuted, true);
+        SeparateRow(store, *lib);
+    }
+    ui::EndSection(sec);
+    g_tracks_picks.Run();  // last: the gesture replaces the store they read
+}
 
 // 13-77a: the Tracks section: Lands in, now on every library (the Attached ones keep their sources' tracks).
 // On the root, "Separate tracks for each" too.
@@ -3092,7 +3107,7 @@ void DrawLibraryNodeTracksSection()
                 });
             }
         }
-        if (is_root) DrawSeparateRow(store, *lib);
+        if (is_root) SeparateRow(store, *lib);
     }
     ui::EndSection(sec);
     g_tracks_picks.Run();  // after the widgets: the gesture replaces the store they read

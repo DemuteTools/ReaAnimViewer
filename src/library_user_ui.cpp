@@ -66,7 +66,7 @@
 #include "sound_project.h"
 #include "sound_record.h"
 #include "sound_tracks.h"
-#include "sound_tracks_plan.h"  // 13-39: the Track template
+#include "sound_home_plan.h"
 #include "picked_gestures.h"
 #include "texture_locate.h"
 #include "timed_join.h"  // freeze audit #8
@@ -92,7 +92,7 @@ CountTakesFn             f_count_takes = nullptr;  // 13-24
 GetMediaItemTakeFn       f_get_take = nullptr;
 InsertTrackAtIndexFn     f_insert_track = nullptr;
 SetMediaTrackInfoValueFn f_set_track = nullptr;
-GetParentTrackFn         f_parent = nullptr;
+
 CreateFromFileFn         f_create = nullptr;
 GetMainHwndFn            f_main_hwnd = nullptr;
 
@@ -187,10 +187,6 @@ struct State {
     bool        new_folder = false;
     std::string new_folder_node;
     char        buf[256] = {};
-    // 13-39: the Track template's Add menu, its "Your own folder..." field.
-    bool tpl_custom = false;
-    bool tpl_focus = false;
-    char tpl_buf[128] = {};
 };
 
 State     g;
@@ -2123,65 +2119,6 @@ void RequestLocate(const std::string& lib_uid, const std::string& node_uid, bool
 
 // TrackName, TrackIndex, DirectChildren, AddTrackAt, AddChildTrack: sound_tracks.h (13-13).
 
-bool OldLibraryItem(MediaItem* it);  // 13-24, below
-
-MediaTrack* FolderFor(ReaProject* proj, const SoundStore& store, const std::string& dest)
-{
-    // 1. The parent folder of an already-materialised Sound with the same destination.
-    if (f_parent)
-        for (const SoundLibrary& lib : store.libraries)
-            for (const SoundNode& n : lib.nodes) {
-                if (n.type != SoundNodeType::Sound || n.sound.source.kind != SoundSourceKind::File) continue;
-                if (n.sound.source.item_guid.empty() || EffectiveLandsIn(lib, n.uid) != dest) continue;
-                MediaItem* it = FindItemByGuid(n.sound.source.item_guid);
-                if (!OldLibraryItem(it)) continue;  // 13-24: a converted Sound's own item sits anywhere
-                MediaTrack* tr = it ? GetMediaItem_Track(it) : nullptr;
-                MediaTrack* par = tr ? f_parent(tr) : nullptr;
-                if (par && GetMediaTrackInfo_Value(par, "I_FOLDERDEPTH") >= 1.0) return par;
-            }
-    // 2. A folder track named exactly so, else any track named so: it becomes a folder at its first child
-    // (AddChildTrack), as EnsureTrackPath does.
-    const int   n = CountTracks(proj);
-    MediaTrack* plain = nullptr;
-    for (int i = 0; i < n; ++i) {
-        MediaTrack* t = GetTrack(proj, i);
-        if (!t || TrackName(t) != dest) continue;
-        if (GetMediaTrackInfo_Value(t, "I_FOLDERDEPTH") >= 1.0) return t;
-        if (!plain) plain = t;
-    }
-    if (plain) return plain;
-    // 3. A new folder at the bottom.
-    MediaTrack* f = AddTrackAt(proj, n, dest);
-    if (f) f_set_track(f, "I_FOLDERDEPTH", 1.0);
-    return f;
-}
-
-MediaTrack* LayerTrack(ReaProject* proj, MediaTrack* folder, int layer)
-{
-    if (layer < 1) return nullptr;
-    for (int guard = 0; guard < 64; ++guard) {
-        const int fi = TrackIndex(proj, folder);
-        if (fi < 0) return nullptr;
-        int              last = fi, beyond = 0;
-        std::vector<int> kids = DirectChildren(proj, fi, &last, &beyond);
-        // 13-13: by position among the children that are no Switch-tree
-        // folder (a Switch tree in this folder is never taken as a layer).
-        std::vector<std::string> names;
-        std::vector<bool>        tree;
-        for (int j : kids) {
-            MediaTrack* t = GetTrack(proj, j);
-            names.push_back(TrackName(t));
-            tree.push_back(IsSwitchTreeTrack(t));
-        }
-        int       next = 1;
-        const int pick = PickLayerChild(names, tree, layer, &next);
-        if (pick >= 0) return GetTrack(proj, kids[static_cast<size_t>(pick)]);
-        // A new last child, the folder depths fixed (AddChildTrack).
-        if (!AddChildTrack(proj, folder, "layer " + std::to_string(next))) return nullptr;
-    }
-    return nullptr;
-}
-
 // ---- 13-24: the conversion of Item Sounds (Save to a file) -------------------------------------------------------------
 
 // An older build's imported User Library source item (kLibSourceTagKey). A File Sound's item that
@@ -2334,7 +2271,7 @@ void ForgetFoundByName()
 }
 
 bool PrepareFileSound(ReaProject* proj, const std::string& lib_uid, const std::string& node_uid,
-                      FileSoundTarget* out, std::string* why, bool make_track)
+                      FileSoundTarget* out, std::string* why)
 {
     if (!out) return false;
     *out = FileSoundTarget{};
@@ -2380,26 +2317,7 @@ bool PrepareFileSound(ReaProject* proj, const std::string& lib_uid, const std::s
         }
         return false;
     }
-    if (!make_track) {  // 13-13: the caller places it on its Switch-named track
-        out->path = FileForProject(proj, path);
-        return true;
-    }
-    if (!f_insert_track || !f_set_track) {
-        if (why) *why = "This REAPER cannot make tracks for RAV";
-        return false;
-    }
-    const std::string dest = EffectiveLandsIn(*lib, node_uid);
-    // 13-16 (B4): a Blend's layers land on their own layer tracks (SoundTemplatePath); "layer N" is
-    // left for the sounds outside any Blend, so always the first one.
-    const int         layer = 1;
-    MediaTrack*       folder = FolderFor(proj, store, dest);
-    MediaTrack*       track = folder ? LayerTrack(proj, folder, layer) : nullptr;
-    if (!track) {
-        if (why) *why = "Could not make the track for " + dest;
-        return false;
-    }
     out->path = FileForProject(proj, path);
-    out->track = track;
     return true;
 }
 
@@ -3047,390 +2965,41 @@ void DrawLibraryFileSection()
 
 namespace {
 
-// ---- 13-39: the Track template (mockup maquette-structure-pistes-populate-v3) -------------------------------------
-
-constexpr const char kTplPayload[] = "RAV_TPL_LEVEL";
-
 // The Tracks section's gestures run once it is drawn (picked_gestures.h): they replace the store it reads.
 PickedGestures g_tracks_picks;
 
-// One template edit: one undo point "RAV: Set track template" and its toast (T6).
-void PickTemplateEdit(std::function<bool(SoundStore&)> edit)
+// "Separate tracks for each": one toggle per Switch group of the library. One undo point per click.
+void DrawSeparateRow(const SoundStore& st, const SoundLibrary& lib)
 {
-    g_tracks_picks.Pick([edit]() { Gesture("Set track template", edit); });
-}
-
-// A chip's name (T7: names only).
-std::string LevelChipName(const SoundStore& st, const SoundLibrary& lib, const TemplateLevel& l)
-{
-    switch (l.kind) {
-    case LevelKind::Library: return lib.name.empty() ? std::string("(unnamed)") : lib.name;  // as its track (LevelValue)
-    case LevelKind::Group: {
-        const SwitchGroup* grp = FindGroup(st, l.arg);
-        return grp ? (grp->rav_owned ? "RAV - " + grp->name : grp->name) : std::string("(deleted group)");
-    }
-    case LevelKind::Blend: return "Blend";
-    case LevelKind::Layer: return "Layer";
-    case LevelKind::Custom: return l.arg;
-    case LevelKind::End: break;
-    }
-    return "\xE2\x8A\xA3 name";  // ⊣
-}
-
-const char* LevelChipTip(LevelKind k)
-{
-    switch (k) {
-    case LevelKind::Library: return "Library name";
-    case LevelKind::Group: return "Switch values";
-    case LevelKind::Blend: return "Blend name";
-    case LevelKind::Layer: return "Blend layer name";
-    case LevelKind::Custom: return "Your folder";
-    case LevelKind::End: break;
-    }
-    return "Folders end here: the levels after it join in the track name";
-}
-
-// The width a chip takes (its name ellipsized past `max_w`).
-float TemplateChipWidth(const std::string& name, bool has_x, float max_w)
-{
-    const float w = ui::Dp(6.0f) + ImGui::CalcTextSize(name.c_str()).x + (has_x ? ui::Dp(4.0f + 18.0f) : ui::Dp(2.0f)) +
-                    ui::Dp(4.0f);
-    return std::max(ui::Dp(24.0f), std::min(w, max_w));
-}
-
-// One level chip: dragged onto another it takes that place (an accent line shows where), × (on hover, its room
-// always kept) removes it. `remove` / `move_from` + `move_to` say what the mouse did.
-void DrawTemplateChip(int i, const std::string& name, LevelKind kind, bool in_name, float w, int* remove,
-                      int* move_from, int* move_to)
-{
-    const bool  has_x = kind != LevelKind::End;
-    const float h = ui::Dp(26.0f);
-    const ImVec2 p = ImGui::GetCursorScreenPos();
-    char        id[32];
-    std::snprintf(id, sizeof id, "##tplchip%d", i);
-    const bool   pressed = ImGui::InvisibleButton(id, ImVec2(w, h));
-    const bool   hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
-    ImDrawList*  dl = ImGui::GetWindowDrawList();
-    const ImVec2 q(p.x + w, p.y + h);
-    const ImGuiPayload* drag = ImGui::GetDragDropPayload();
-    const bool          dragged = drag && drag->IsDataType(kTplPayload) && drag->DataSize == sizeof(int) &&
-                         *static_cast<const int*>(drag->Data) == i;
-    const ImU32 fill = kind == LevelKind::End || in_name ? 0 : ui::kRaised;
-    if (fill) dl->AddRectFilled(p, q, fill, ui::kRadiusSm);
-    if (kind == LevelKind::End) ui::DashedRect(dl, p, q, ui::kWarn, ui::kRadiusSm);
-    else if (kind == LevelKind::Custom) ui::DashedRect(dl, p, q, ui::kAccentLine, ui::kRadiusSm);
-    else if (in_name) ui::DashedRect(dl, p, q, ui::kStrokeStrong, ui::kRadiusSm, 2.0f, 2.0f);
-    else dl->AddRect(p, q, ui::kStrokeStrong, ui::kRadiusSm);
-    ImU32 ink = kind == LevelKind::End ? ui::kWarn : ui::kText;
-    if (dragged) ink = (ink & ~IM_COL32_A_MASK) | IM_COL32(0, 0, 0, 0x66);
-    const float  xs = ui::Dp(18.0f);
-    const ImVec2 x0(q.x - ui::Dp(4.0f) - xs, p.y + (h - xs) * 0.5f), x1(x0.x + xs, x0.y + xs);
-    const float  text_end = has_x ? x0.x - ui::Dp(4.0f) : q.x - ui::Dp(4.0f);
-    ui::EllipsisText(dl, ImVec2(p.x + ui::Dp(6.0f), p.y + (h - ImGui::GetFontSize()) * 0.5f), text_end, ink, name);
-    const ImVec2 m = ImGui::GetIO().MousePos;
-    const bool   in_x = has_x && hovered && m.x >= x0.x && m.x < x1.x && m.y >= x0.y && m.y < x1.y;
-    if (has_x && hovered && !drag) {  // × only on hover; its room is always there (nothing moves)
-        if (in_x) dl->AddRectFilled(x0, x1, ui::kHover, ui::Dp(4.0f));
-        const char*  glyph = "\xC3\x97";  // ×
-        const ImVec2 gs = ImGui::CalcTextSize(glyph);
-        dl->AddText(ImVec2(x0.x + (xs - gs.x) * 0.5f, x0.y + (xs - gs.y) * 0.5f), in_x ? ui::kText : ui::kMuted, glyph);
-    }
-    if (hovered && !drag) ui::ItemTipText(in_x ? "Remove this level" : LevelChipTip(kind));
-    const float moved2 = ImGui::GetIO().MouseDragMaxDistanceSqr[0];
-    if (pressed && in_x && moved2 < ui::Dp(4.0f) * ui::Dp(4.0f)) *remove = i;
-    if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_None)) {
-        ImGui::SetDragDropPayload(kTplPayload, &i, sizeof(i));
-        ImGui::TextUnformatted(name.c_str());
-        ImGui::EndDragDropSource();
-    }
-    if (ImGui::BeginDragDropTarget()) {
-        const ImGuiPayload* pl = ImGui::AcceptDragDropPayload(
-            kTplPayload, ImGuiDragDropFlags_AcceptBeforeDelivery | ImGuiDragDropFlags_AcceptNoDrawDefaultRect);
-        if (pl && pl->DataSize == sizeof(int)) {
-            const int from = *static_cast<const int*>(pl->Data);
-            if (from != i) {
-                // It takes this chip's place: before it from the right, after it from the left.
-                const float lx = from > i ? p.x - ui::Dp(3.0f) : q.x + ui::Dp(2.0f);
-                dl->AddLine(ImVec2(lx, p.y), ImVec2(lx, q.y), ui::kAccent, ui::Dp(2.0f));
-                if (pl->IsDelivery()) {
-                    *move_from = from;
-                    *move_to = i;
-                }
-            }
-        }
-        ImGui::EndDragDropTarget();
-    }
-}
-
-// A separator glyph between chips (› between folders, + between the name's levels), on the chip's line.
-void DrawChipSep(const char* glyph)
-{
-    const float h = ui::Dp(26.0f);
-    const ImVec2 s = ImGui::CalcTextSize(glyph);
-    const ImVec2 p = ImGui::GetCursorScreenPos();
-    ImGui::Dummy(ImVec2(s.x, h));
-    ImGui::GetWindowDrawList()->AddText(ImVec2(p.x, p.y + (h - s.y) * 0.5f), ui::kFaint, glyph);
-}
-
-// The Template row: the chips in a wrapping box, then "+ Add level ▾".
-void DrawTemplateRow(const SoundStore& st, const SoundLibrary& lib)
-{
-    const std::vector<std::string> words = TrackTemplateOf(st, lib);
-    int                            end = static_cast<int>(words.size());
-    for (size_t i = 0; i < words.size(); ++i)
-        if (words[i] == "end") end = static_cast<int>(i);
-    ui::LabelRow("Template", ui::Dp(120.0f));
-    ui::Card box;
-    ui::BeginCard(box, ui::Dp(4.0f));
-    int         remove = -1, from = -1, to = -1;
-    const float spacing = ImGui::GetStyle().ItemSpacing.x;
-    const float full_w = std::max(ui::Dp(40.0f), ImGui::GetContentRegionAvail().x);  // a chip wider is ellipsized
-    for (int i = 0; i < static_cast<int>(words.size()); ++i) {
-        TemplateLevel l;
-        if (!ParseTemplateLevel(words[static_cast<size_t>(i)], &l)) continue;
-        const std::string name = LevelChipName(st, lib, l);
-        const char*       sep = i == 0 ? nullptr : i <= end ? "\xE2\x80\xBA" : i > end + 1 ? "+" : nullptr;  // › / +
-        const float       cw = TemplateChipWidth(name, l.kind != LevelKind::End, full_w);
-        const float       need = (sep ? ImGui::CalcTextSize(sep).x + spacing : 0.0f) + cw;
-        if (i > 0) ui::SameLineIfFits(need);
-        if (sep) {
-            DrawChipSep(sep);
-            ImGui::SameLine();
-        }
-        DrawTemplateChip(i, name, l.kind, i > end, cw, &remove, &from, &to);
-    }
-    const char* add_label = "+ Add level \xE2\x96\xBE##tpladd";  // ▾
-    ui::SameLineIfFits(ui::ButtonWidth(add_label));
-    const ImVec2 add_at = ImGui::GetCursorScreenPos();
-    ImGui::SetCursorScreenPos(ImVec2(add_at.x, add_at.y + (ui::Dp(26.0f) - ui::ControlH()) * 0.5f));
-    if (ui::SolidButton(add_label)) {
-        g.tpl_custom = false;
-        ImGui::OpenPopup("##tpladdpop");
-    }
-    ui::EndCard(box, ui::kBg, ui::kStroke);
-    const std::string lib_uid = lib.uid;
-    if (remove >= 0) PickTemplateEdit([lib_uid, remove](SoundStore& s) { return RemoveTemplateLevel(s, lib_uid, remove); });
-    if (from >= 0 && to >= 0)
-        PickTemplateEdit([lib_uid, from, to](SoundStore& s) { return MoveTemplateLevel(s, lib_uid, from, to); });
-
-    if (ui::BeginMenuPopup("##tpladdpop")) {
-        auto item = [&](const std::string& label, const char* hint, const std::string& word) {
-            const bool in_use = !CanAddTemplateLevel(lib, words, word);  // a group: again while the tree nests it more
-            if (ImGui::MenuItem(label.c_str(), in_use ? "in use" : hint, false, !in_use))
-                PickTemplateEdit([lib_uid, word](SoundStore& s) { return AddTemplateLevel(s, lib_uid, word); });
-        };
-        ui::MenuCaption("FROM THIS LIBRARY");
-        item(lib.name.empty() ? std::string("(unnamed)") : lib.name, "library name", "lib");
-        std::set<std::string> listed;
-        for (const std::string& w : DefaultTrackTemplate(st, lib)) {
-            TemplateLevel l;
-            if (ParseTemplateLevel(w, &l) && l.kind == LevelKind::Group && listed.insert(w).second)
-                item(LevelChipName(st, lib, l), "Switch values", w);
-        }
-        item("Blend", "Blend name", "blend");
-        item("Layer", "Blend layer name", "layer");
-        ui::MenuSeparator();
-        if (g.tpl_custom) {
-            const float okw = ui::ButtonWidth("Add##tplcok");
-            const float fw = std::max(ui::Dp(120.0f), ImGui::GetContentRegionAvail().x - okw - ImGui::GetStyle().ItemSpacing.x);
-            if (g.tpl_focus) {
-                ImGui::SetKeyboardFocusHere();
-                g.tpl_focus = false;
-            }
-            const bool enter =
-                ui::TextField("##tplcustom", "Folder name", g.tpl_buf, sizeof g.tpl_buf, fw, ImGuiInputTextFlags_EnterReturnsTrue);
-            ImGui::SameLine();
-            std::string text = g.tpl_buf;
-            const size_t a = text.find_first_not_of(" \t"), b = text.find_last_not_of(" \t");
-            text = a == std::string::npos ? std::string() : text.substr(a, b - a + 1);
-            ImGui::BeginDisabled(text.empty());  // an empty folder name is refused
-            const bool ok = ui::SolidButton("Add##tplcok");
-            ImGui::EndDisabled();
-            if ((enter || ok) && !text.empty()) {
-                const std::string word = "c:" + text;
-                PickTemplateEdit([lib_uid, word](SoundStore& s) { return AddTemplateLevel(s, lib_uid, word); });
-                g.tpl_custom = false;
-                ImGui::CloseCurrentPopup();
-            }
-        } else {
-            ImGui::PushItemFlag(ImGuiItemFlags_AutoClosePopups, false);
-            if (ImGui::MenuItem("+ Your own folder...", "fixed name")) {
-                g.tpl_custom = true;
-                g.tpl_focus = true;
-                g.tpl_buf[0] = '\0';
-            }
-            ImGui::PopItemFlag();
-        }
-        ui::MenuSeparator();
-        if (ImGui::MenuItem("Reset to the tree order", nullptr, false, !lib.track_levels.empty()))
-            PickTemplateEdit([lib_uid](SoundStore& s) { return ResetTrackTemplate(s, lib_uid); });
-        ui::EndMenuPopup();
-    }
-}
-
-// 13-39d (O5): the Overlaps row, right under the Template row: Inside the track (default) / Beside it. One undo point
-// "RAV: Set overlaps" per change; no track moves (O4).
-void DrawOverlapsRow(const SoundLibrary& lib)
-{
-    static const char* const kLabels[] = {"Inside the track", "Beside it"};
-    ui::LabelRow("Overlaps", ui::Dp(120.0f));
-    int sel = lib.overlaps_beside ? 1 : 0;
-    if (ui::Segmented("##tplovl", kLabels, 2, &sel)) {
-        const std::string lib_uid = lib.uid;
-        const bool        beside = sel == 1;
-        g_tracks_picks.Pick([lib_uid, beside]() {
-            Gesture("Set overlaps", [&](SoundStore& s) {
-                SoundLibrary* l = FindLibrary(s, lib_uid);
-                if (!l || l->overlaps_beside == beside) return false;
-                l->overlaps_beside = beside;
-                return true;
+    const std::vector<std::string> on = SeparateGroups(lib);
+    std::vector<const SwitchGroup*> groups;
+    for (const std::string& uid : GroupsUsed(lib))
+        if (const SwitchGroup* g2 = FindGroup(st, uid)) groups.push_back(g2);
+    if (groups.empty()) return;
+    ui::ToneText("Separate tracks for each", ui::kMuted);
+    ImGui::SameLine();
+    ui::HelpMark("##septip",
+                 "RAV puts a sound on the track where the sounds most like it already are, wherever you moved them.\n\n"
+                 "Turn a Switch on to give each of its values its own track (Footsteps_Wood, Footsteps_Carpet). It applies "
+                 "at the next Populate, to the sounds you have not moved yourself.");
+    for (size_t i = 0; i < groups.size(); ++i) {
+        const SwitchGroup& grp = *groups[i];
+        const bool         sel = std::find(on.begin(), on.end(), grp.uid) != on.end();
+        const std::string  label = (grp.rav_owned ? "RAV - " + grp.name : grp.name) + "##sep" + grp.uid;
+        if (i > 0) ui::SameLineIfFits(ui::ButtonWidth(label.c_str()));
+        if (ui::ToggleButton(label.c_str(), sel)) {
+            const std::string lib_uid = lib.uid, group = grp.uid;
+            g_tracks_picks.Pick([lib_uid, group, sel]() {
+                Gesture("Set separate tracks", [&](SoundStore& s) { return SetSeparateGroup(s, lib_uid, group, !sel); });
             });
-        });
-    }
-    // Antho 2026-11-04: a "?" explains the two choices.
-    ui::SameLineIfFits(ui::Dp(18.0f));
-    ui::HelpMark("##tplovlhelp",
-                 "When two sounds of one track overlap in time:\n\n"
-                 "Inside the track: the track becomes a folder; its sounds go on tracks inside it "
-                 "(Heel > Heel01, Heel02).\n\n"
-                 "Beside it: the track keeps its sounds; each extra overlapping sound goes on a track "
-                 "right after it (Heel, Heel01, Heel02).\n\n"
-                 "Changing it moves nothing already placed: the next overlaps follow it.");
-}
-
-// The project's RAV track marks and folder track names, read again when the project changes.
-struct ProjectTracksSeen {
-    ReaProject*           proj = nullptr;
-    int                   state = -1;
-    int                   count = -1;
-    std::set<std::string> marks;
-    std::set<std::string> folders;
-};
-
-const ProjectTracksSeen& SeenProjectTracks()
-{
-    static ProjectTracksSeen seen;
-    ReaProject*              proj = EnumProjects(-1, nullptr, 0);
-    const int                st = GetProjectStateChangeCount(nullptr), count = CountTracks(nullptr);
-    if (seen.proj == proj && seen.state == st && seen.count == count) return seen;
-    seen.proj = proj;
-    seen.state = st;
-    seen.count = count;
-    seen.marks.clear();
-    seen.folders.clear();
-    for (int i = 0, c = CountTracks(nullptr); i < c; ++i) {
-        MediaTrack* t = GetTrack(nullptr, i);
-        if (!t) continue;
-        seen.marks.insert(TrackMarkOf(t));
-        seen.folders.insert(TrackName(t));  // any track named so is taken as the Lands-in folder (EnsureTrackPath)
-    }
-    return seen;
-}
-
-// The Final structure: the tracks the library's sounds land on (existing ones marked ●, those that hold sounds
-// ♪), the rows of the node selected in the tree lit (`node` "" or the root: none).
-// The preview's rows and which are lit, computed again only when the store, the library or the node changes.
-struct StructureSeen {
-    ReaProject*               proj = nullptr;
-    uint64_t                  gen = 0;
-    bool                      valid = false;
-    std::string               lib, node;
-    std::vector<StructureRow> rows;
-    std::vector<bool>         lit;
-};
-
-const StructureSeen& SeenStructure(const SoundStore& st, const SoundLibrary& lib, const std::string& node)
-{
-    static StructureSeen seen;
-    ReaProject*          proj = EnumProjects(-1, nullptr, 0);
-    const uint64_t       gen = SoundStoreGeneration();
-    if (seen.valid && seen.proj == proj && seen.gen == gen && seen.lib == lib.uid && seen.node == node) return seen;
-    seen.valid = true;
-    seen.proj = proj;
-    seen.gen = gen;
-    seen.lib = lib.uid;
-    seen.node = node;
-    seen.rows = TemplateStructure(st, lib);
-    seen.lit.assign(seen.rows.size(), false);
-    if (!node.empty() && node != lib.root)
-        for (size_t i = 0; i < seen.rows.size(); ++i)
-            for (const std::string& s : seen.rows[i].sounds)
-                if (IsInSubtree(lib, s, node)) {
-                    seen.lit[i] = true;
-                    break;
-                }
-    return seen;
-}
-
-void DrawFinalStructure(const SoundStore& st, const SoundLibrary& lib, const std::string& node)
-{
-    const StructureSeen&             cached = SeenStructure(st, lib, node);
-    const std::vector<StructureRow>& rows = cached.rows;
-    ImGui::Dummy(ImVec2(0.0f, ui::Dp(2.0f)));
-    ImGui::PushFont(ui::FontSmall());
-    ui::ToneText("FINAL STRUCTURE", ui::kMuted);
-    ImGui::PopFont();
-    const ProjectTracksSeen& seen = SeenProjectTracks();
-    ui::Card                 box;
-    ui::BeginCard(box, ui::Dp(4.0f));
-    int         total = 0, folders = 0, holders = 0;
-    const float rh = ui::Dp(22.0f);
-    for (size_t i = 0; i < rows.size(); ++i) {
-        const StructureRow& r = rows[i];
-        ++total;
-        if (r.folder) ++folders;
-        if (r.holds) ++holders;
-        const bool lit = cached.lit[i];
-        const bool   exists = r.mark.empty() ? seen.folders.count(r.name) > 0 : seen.marks.count(r.mark) > 0;
-        const float  w = std::max(1.0f, ImGui::GetContentRegionAvail().x);
-        const ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + w, a.y + rh);
-        ImGui::PushID(static_cast<int>(i));
-        ImGui::Dummy(ImVec2(w, rh));
-        ImGui::PopID();
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        if (lit) ui::RowBackground(dl, a, b, ui::kRowLit);
-        float       x = a.x + ui::Dp(6.0f) + static_cast<float>(r.depth) * ui::Dp(14.0f);
-        const float ty = a.y + (rh - ImGui::GetFontSize()) * 0.5f;
-        if (r.folder) {
-            ImGui::PushFont(ui::FontSmall());
-            dl->AddText(ImVec2(x, a.y + (rh - ImGui::GetFontSize()) * 0.5f), ui::kFaint, "\xE2\x96\xBE");  // ▾
-            ImGui::PopFont();
         }
-        x += ui::Dp(16.0f);
-        dl->AddRectFilled(ImVec2(x, a.y + (rh - ui::Dp(14.0f)) * 0.5f), ImVec2(x + ui::Dp(4.0f), a.y + (rh + ui::Dp(14.0f)) * 0.5f),
-                          ui::kStrokeStrong, ui::Dp(2.0f));
-        x += ui::Dp(10.0f);
-        const std::string name = r.name + (r.holds ? " \xE2\x99\xAA" : "");  // ♪
-        const float       name_max = std::min(b.x - ui::Dp(6.0f), x + (b.x - x) * 0.62f);
-        if (r.folder) ImGui::PushFont(ui::FontSemibold());
-        const float name_w = std::min(ImGui::CalcTextSize(name.c_str()).x, name_max - x);
-        ui::EllipsisTextTip(dl, ImVec2(x, ty), name_max, r.depth == 0 ? ui::kMuted : ui::kText, name);
-        if (r.folder) ImGui::PopFont();
-        x += name_w + ui::Dp(6.0f);
-        ImGui::PushFont(ui::FontSmall());
-        const float sy = a.y + (rh - ImGui::GetFontSize()) * 0.5f;
-        if (exists) {
-            dl->AddText(ImVec2(x, sy), ui::kOk, "\xE2\x97\x8F");  // ●
-            x += ImGui::CalcTextSize("\xE2\x97\x8F").x + ui::Dp(6.0f);
-        }
-        const float why_w = ImGui::CalcTextSize(r.why.c_str()).x;
-        const float wx = std::max(x, b.x - ui::Dp(6.0f) - why_w);
-        if (!r.why.empty() && wx < b.x - ui::Dp(12.0f)) ui::EllipsisText(dl, ImVec2(wx, sy), b.x - ui::Dp(6.0f), ui::kFaint, r.why);
-        ImGui::PopFont();
     }
-    if (rows.empty()) ui::ToneText("No track: the sounds keep their own tracks", ui::kFaint);
-    ui::EndCard(box, ui::kBg, ui::kStroke);
-    char sum[128];
-    std::snprintf(sum, sizeof sum, "%d track%s \xC2\xB7 %d folder%s \xC2\xB7 sounds land on %d", total, total == 1 ? "" : "s",
-                  folders, folders == 1 ? "" : "s", holders);
-    ui::ToneText(sum, ui::kMuted, true);
 }
 
 }  // namespace
 
 // 13-77a: the Tracks section: Lands in, now on every library (the Attached ones keep their sources' tracks).
-// 13-39: on the root, the library's Track template and the Final structure; on another node, its Lands in and
-// the Final structure with its tracks lit.
+// On the root, "Separate tracks for each" too.
 void DrawLibraryNodeTracksSection()
 {
     const SoundStore&   store = GetSoundStore(nullptr);
@@ -3444,10 +3013,13 @@ void DrawLibraryNodeTracksSection()
     if (ui::BeginSection(sec, "Tracks")) {  // foldable, like the panel's other sections
         const bool is_root = n->uid == lib->root || n->parent.empty();
         {
+            static constexpr const char* kAfterAnim = "After the animation's track";  // kDefaultLandsIn
             const std::string inherit =
-                is_root ? std::string() : "Inherit (" + EffectiveLandsIn(*lib, n->parent) + ")";
-            std::string shown = n->lands_in.empty() ? (is_root ? std::string(kDefaultLandsIn) : inherit) : n->lands_in;
-            // The choices: RAV Library, every project track (Antho 2026-11-04: a track picked becomes a folder at
+                is_root ? std::string()
+                        : "Inherit (" + (EffectiveLandsIn(*lib, n->parent) == kDefaultLandsIn ? std::string(kAfterAnim)
+                                                                                             : EffectiveLandsIn(*lib, n->parent)) + ")";
+            std::string shown = n->lands_in.empty() ? (is_root ? std::string(kAfterAnim) : inherit) : n->lands_in;
+            // The choices: after the animation's track, every project track (Antho 2026-11-04: a track picked becomes a folder at
             // Populate), the destinations used in the store.
             std::vector<std::string> names = {kDefaultLandsIn};
             auto add = [&](const std::string& s) {
@@ -3474,7 +3046,7 @@ void DrawLibraryNodeTracksSection()
                     picked = true;
                 }
                 for (const std::string& s : names)
-                    if (ImGui::Selectable(s.c_str(), n->lands_in == s || (is_root && n->lands_in.empty() && s == kDefaultLandsIn))) {
+                    if (ImGui::Selectable(s == kDefaultLandsIn ? kAfterAnim : s.c_str(), n->lands_in == s || (is_root && n->lands_in.empty() && s == kDefaultLandsIn))) {
                         pick = s;
                         picked = true;
                     }
@@ -3488,7 +3060,7 @@ void DrawLibraryNodeTracksSection()
                 }
                 ui::EndComboStyled();
             }
-            ui::ItemTipText("The folder track its sounds' tracks are made under (the Track template starts there)");
+            ui::ItemTipText("Where RAV makes the first track of its sounds. Once placed, they follow you: move them anywhere");
             if (g.new_folder && g.new_folder_node == n->uid) {
                 const float okw = ui::ButtonWidth("OK");
                 bool        beside = true;
@@ -3520,11 +3092,7 @@ void DrawLibraryNodeTracksSection()
                 });
             }
         }
-        if (is_root) {
-            DrawTemplateRow(store, *lib);  // 13-39
-            DrawOverlapsRow(*lib);         // 13-39d
-        }
-        DrawFinalStructure(store, *lib, n->uid);
+        if (is_root) DrawSeparateRow(store, *lib);
     }
     ui::EndSection(sec);
     g_tracks_picks.Run();  // after the widgets: the gesture replaces the store they read
@@ -3536,13 +3104,13 @@ void InitLibraryUser(reaper_plugin_info_t* rec)
     auto get = rec->GetFunc;
     f_insert_track = reinterpret_cast<InsertTrackAtIndexFn>(get("InsertTrackAtIndex"));
     f_set_track = reinterpret_cast<SetMediaTrackInfoValueFn>(get("SetMediaTrackInfo_Value"));
-    f_parent = reinterpret_cast<GetParentTrackFn>(get("GetParentTrack"));
+
     f_create = reinterpret_cast<CreateFromFileFn>(get("PCM_Source_CreateFromFile"));
     f_main_hwnd = reinterpret_cast<GetMainHwndFn>(get("GetMainHwnd"));
     f_can_redo = reinterpret_cast<CanRedoFn>(get("Undo_CanRedo2"));  // review 13-77b H2
     f_count_takes = reinterpret_cast<CountTakesFn>(get("CountTakes"));
     f_get_take = reinterpret_cast<GetMediaItemTakeFn>(get("GetMediaItemTake"));
-    InitSoundTracks(get);  // 13-13: the Lands-in and Switch-named tracks
+    InitSoundTracks(get);
     ApplyHooks();  // the tree's missing marks, even before column 1 draws
     SetFileNameFold(&Win32FoldFileName);  // review 13-77a M1: names compare as the file system does
     g_register = rec->Register;

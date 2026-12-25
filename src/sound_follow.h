@@ -32,7 +32,7 @@ std::vector<MediaItem*> RepopulateItems(ReaProject* proj, int* placed_out);
 // places and draws again; attached and spread sounds stay. One undo point. Nothing without such an item.
 void Repopulate(ReaProject* proj);
 // Story 13-17 (N6): the menu's Library tab, its Tracks section: the separator of joined track names
-// (13-39: where placed sounds land is each library's Track template, its root's Tracks section).
+// (where placed sounds land: sound_home_plan.h).
 void DrawLibraryTracksSection();
 
 // 13-68e v5 (the Attach manager's watcher): REAPER's localized forms of these undo names (those that differ from the

@@ -2109,26 +2109,6 @@ void DrawDetails(const Frame& f)
     DrawPlays(f, sel, f.keyed);
     if (sel.size() == 1) DrawLadder(f, first);
     if (f.keyed) return;
-    // Where the sounds land in the Library.
-    std::vector<std::string> tracks;
-    for (const av::Target* t : sel)
-        if (t->Plays()) {
-            const std::string name = av::TrackNameOf(*t);
-            if (std::find(tracks.begin(), tracks.end(), name) == tracks.end()) tracks.push_back(name);
-        }
-    if (!tracks.empty()) {
-        const ImVec2 p0 = ImGui::GetCursorScreenPos();
-        ImGui::BeginGroup();
-        ImGui::AlignTextToFramePadding();
-        ui::ToneText("Lands in", ui::kMuted);
-        ImGui::SameLine();
-        ui::ToneText("RAV Library \xE2\x80\xBA " + (tracks.size() == 1 ? tracks[0] : std::to_string(tracks.size()) + " tracks"), ui::kText, true);
-        ui::ToneText("set per sound in the Library view", ui::kFaint, true);
-        ImGui::EndGroup();
-        ui::DashedRect(ImGui::GetWindowDrawList(), ImVec2(p0.x - ui::Dp(4.0f), p0.y - ui::Dp(3.0f)),
-                       ImVec2(ImGui::GetItemRectMax().x + ui::Dp(4.0f), ImGui::GetItemRectMax().y + ui::Dp(3.0f)), ui::kStrokeStrong,
-                       ui::kRadiusMd);
-    }
 }
 
 // ---- Overview -----------------------------------------------------------------------------------------------

@@ -470,11 +470,10 @@ PickedGestures g_track_picks;
 // The joined name a separator gives (the menus' hint).
 std::string JoinedExample(const std::string& sep)
 {
-    return "Walk" + sep + "Heel";
+    return "Footsteps" + sep + "Wood";
 }
 
-// 13-17 (N4): the separator row: joins the levels after a Track template's "folders end" (13-39), one undo
-// point a change; the RAV tracks the user did not rename take the new name in it (the store hook).
+// 13-17 (N4): the separator row: joins the parts of a new track's name, one undo point a change.
 void DrawSeparatorRow(ReaProject* proj)
 {
     static const char* const kWords[4] = {"Underscore", "Dash", "Dot", "Space"};
@@ -486,10 +485,9 @@ void DrawSeparatorRow(ReaProject* proj)
     ui::LabelRow("Separator", ui::Dp(90.0f));
     const std::string label = std::string(kWords[sel]) + " \xE2\x96\xBE##sndsep";
     if (ui::SolidButton(label.c_str())) ImGui::OpenPopup("##sndsep");
-    ui::ItemTipText("Joins the levels after \"folders end\" in a library's Track template.\n"
-                    "RAV renames its tracks at once, except those you renamed.");
+    ui::ItemTipText("Joins the parts of a new track's name. The tracks already made keep theirs.");
     if (ui::BeginMenuPopup("##sndsep")) {
-        ui::MenuCaption("JOIN TRACK NAME LEVELS WITH");
+        ui::MenuCaption("JOIN TRACK NAMES WITH");
         for (int i = 0; i < 4 && i < static_cast<int>(seps.size()); ++i) {
             const std::string hint = JoinedExample(seps[static_cast<size_t>(i)]);
             if (ImGui::MenuItem(kWords[i], hint.c_str(), i == sel) && i != sel) {

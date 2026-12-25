@@ -327,6 +327,7 @@ if(WIN32)
             src/library_user_ui.cpp
             src/ravlib.cpp
             src/library_sync.cpp
+            src/sound_home_plan.cpp
             src/sound_tracks.cpp
             src/sound_tracks_plan.cpp
     )

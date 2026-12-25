@@ -30,7 +30,6 @@ GetCurrentProjectInLoadSaveFn f_project_in_load_save = nullptr;
 UndoOnStateChangeEx2Fn        f_undo_change_ex2 = nullptr;
 GetItemProjectContextFn       f_item_project = nullptr;
 int (*g_register)(const char*, void*) = nullptr;
-bool (*g_store_edit_hook)(ReaProject*) = nullptr;  // 13-17 (SetSoundStoreEditHook)
 
 // Freeze audit #3: the stores are heap objects, and a replaced one is retired (Graveyard), not freed: a reference taken
 // from GetSoundStore stays valid memory (stale data, never freed) until SweepRetiredSoundStores runs at a top-level point.
@@ -283,11 +282,6 @@ void SweepRetiredSoundStores()
     g_graveyard.Sweep(true);
 }
 
-void SetSoundStoreEditHook(bool (*hook)(ReaProject* proj))
-{
-    g_store_edit_hook = hook;
-}
-
 bool ModifySoundStore(ReaProject* proj, const char* undo_desc, const std::function<bool(SoundStore&)>& edit)
 {
     RAV_SCOPE("ModifySoundStore", undo_desc ? undo_desc : "");  // freeze audit
@@ -304,9 +298,7 @@ bool ModifySoundStore(ReaProject* proj, const char* undo_desc, const std::functi
         g_texts[proj] = std::move(after);  // fix 2026-10-19: the undo point below writes it as is
         ++g_store_gen;
         MarkProjectDirty(proj);
-        int states = UNDO_STATE_MISCCFG;
-        if (g_store_edit_hook && g_store_edit_hook(proj)) states |= UNDO_STATE_TRACKCFG;  // 13-17: track names
-        if (undo_desc) UndoPoint(proj, undo_desc, states);
+        if (undo_desc) UndoPoint(proj, undo_desc, UNDO_STATE_MISCCFG);
         return true;
     } catch (...) {
         return false;

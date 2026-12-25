@@ -393,7 +393,7 @@ bool MovedByUser(ReaProject* proj, MediaItem* kept, const std::string& kept_tk)
 // 13-16 (B6): where a placed item lands: settled on its RAV track's lanes (its mark returned), or
 // the lane cache told of it ("" or the kept mark returned).
 std::string Land(ReaProject* proj, MediaItem* item, MediaTrack* track, const std::string& mark, bool user_moved,
-                 const std::string& kept_tk)
+                 const std::string& kept_tk, const std::vector<MediaTrack*>& others)
 {
     if (user_moved) {
         RefreshLaneItem(item);
@@ -403,7 +403,7 @@ std::string Land(ReaProject* proj, MediaItem* item, MediaTrack* track, const std
         RefreshLaneItem(item);
         return {};
     }
-    const std::string landed = SettleOnLanes(proj, item, track, mark);
+    const std::string landed = SettleOnLanes(proj, item, track, mark, others);
     return landed.empty() ? mark : landed;
 }
 
@@ -576,7 +576,7 @@ PlaceResult PlaceFileImpl(ReaProject* proj, const PlaceRequest& req, MediaItem* 
     {  // 13-62h: pieces crossfading at a Gap land as butted (one track), then get their overlap back.
         CrossfadeAsButted as_butted(r.items);
         for (size_t k = 0; k < r.items.size(); ++k) {
-            tags[k].tk = Land(proj, r.items[k], req.track, req.track_mark, reused[k] && user_moved, kept_tk);
+            tags[k].tk = Land(proj, r.items[k], req.track, req.track_mark, reused[k] && user_moved, kept_tk, req.other_tracks);
             WritePlacedTag(r.items[k], tags[k]);
         }
     }
@@ -807,7 +807,8 @@ PlaceResult PlaceImpl(ReaProject* proj, const PlaceRequest& req, MediaItem* kept
         tag.has_g = true;  // 13-62i (D): the dB it plays at (a pile member: on top of its source's) and its piece
         tag.g = by_pieces ? req.gain_db + req.pieces[i].db : pile_db;
         tag.pi = by_pieces ? static_cast<int>(i) : 0;
-        tag.tk = Land(proj, placed[i], members[i].track, members[i].mark, i == 0 && user_moved, kept_tk);
+        tag.tk = Land(proj, placed[i], members[i].track, members[i].mark, i == 0 && user_moved, kept_tk,
+                      folder ? std::vector<MediaTrack*>() : req.other_tracks);
         WritePlacedTag(placed[i], tag);
     }
     r.ok = true;

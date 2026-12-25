@@ -101,10 +101,6 @@ struct MeasureCache {
 };
 MeasureCache* g_measured = nullptr;
 void WriteMeasuredSyncs(const std::map<std::string, MeasuredSound>& measured);
-// 13-13: the gesture's Switch-named tracks, track path -> track (null = could not be made: said
-// once, the sounds on their usual tracks). Found or made once per gesture (SwitchTrackFor).
-std::map<std::string, MediaTrack*>* g_tracks = nullptr;
-
 // The engine's finder: the gesture's map only (a miss, or a GUID known as none: the engine scans).
 // Resilience 2026-10-19: the gesture's Populated copies in the project by owner (GUID upper case), read from their tags once a
 // gesture (built at first use; null outside a gesture: read each time).
@@ -130,7 +126,6 @@ public:
                 if (GetSetMediaItemInfo_String(it, "GUID", buf, false) && buf[0]) map_[GuidKey(buf)] = it;
             }
         g_items = &map_;
-        g_tracks = &tracks_;
         g_tagged = &tagged_;  // Resilience 2026-10-19
         g_tagged_built = false;
         g_measured = &measured_;
@@ -149,7 +144,6 @@ public:
         PlaceBatch(false);
         SetPlaceItemFinder(nullptr);
         g_items = nullptr;
-        g_tracks = nullptr;
         g_tagged = nullptr;
         g_tagged_built = false;
     }
@@ -158,7 +152,6 @@ public:
 
 private:
     std::map<std::string, MediaItem*>  map_;
-    std::map<std::string, MediaTrack*> tracks_;
     MeasureCache                       measured_;
     std::map<std::string, std::vector<StrayCopy>> tagged_;
     bool                               owner_ = false;
@@ -272,33 +265,6 @@ void AddLine(SoundReport& rep, ReportKind kind, const std::string& text, const s
     l.item_guid = item_guid;
     l.t = t;
     rep.lines.push_back(l);
-}
-
-// 13-13: the track at the end of a track path (SoundTemplatePath; nullptr when empty), found or
-// made once per gesture (g_tracks). Call only once the sound's source resolved (no empty track for
-// a missing file or item). A track that cannot be made is reported once a gesture.
-MediaTrack* SwitchTrackFor(const std::vector<TrackStep>& path, SoundReport& rep, const std::string& node,
-                           const std::string& item_guid, double t)
-{
-    if (path.empty()) return nullptr;
-    std::string key;
-    for (const TrackStep& st : path) {  // 13-16: the marks too (two Blends may name their layers alike)
-        key += st.name;
-        key += '\x1e';
-        key += st.mark;
-        key += '\x1f';
-    }
-    std::map<std::string, MediaTrack*>  local;  // outside a gesture (never today): this call only
-    std::map<std::string, MediaTrack*>& cache = g_tracks ? *g_tracks : local;
-    auto                                hit = cache.find(key);
-    if (hit != cache.end()) return hit->second;
-    std::string failed;
-    MediaTrack* tr = EnsureTrackPath(nullptr, path, &failed);
-    if (!tr)
-        AddLine(rep, ReportKind::Missing, "Could not make track " + failed, node,
-                item_guid, t);
-    cache.emplace(key, tr);
-    return tr;
 }
 
 // P13: every placed item's tag names the animation item.
@@ -467,7 +433,6 @@ PlaceRequest RequestFor(MediaItem* owner, const std::string& rid, double event_t
         // an item Sound whose item is gone too, from the file it remembers.
         req.source.kind = SoundSourceKind::File;
         req.file_path = file->path;
-        req.track = file->track;
         req.slice = FileSliceFor(sd, v);
         req.fades = FileFadeApplyFor(sd, v);
         req.pieces = PieceApplyFor(sd, v, rs.part_value, true, zone_peaks);
@@ -629,28 +594,26 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
     std::map<std::string, bool>            file_missing;  // File Sound uid -> its file is gone
     std::map<std::string, FileSoundTarget> file_targets;  // File Sound uid -> where it is placed from
     std::map<std::string, std::string>     file_why;      // File Sound uid -> why it cannot be placed
-    // 13-39: a Sound's track path: its library's Track template (the tree order when none is stored) under
-    // its Lands in; empty = its usual track (no level gives it a value). Its track is found or made once per
-    // gesture, once its source resolved (SwitchTrackFor).
-    struct SoundTracks {
-        std::vector<TrackStep> path;
-        bool                   in_blend = false;
-    };
-    std::map<std::string, SoundTracks>              track_paths;  // library uid + Sound uid -> its path
-    std::map<std::string, std::vector<std::string>> templates;    // library uid -> its Track template, read once
-    auto switch_path_for = [&](const SoundLibrary& L, const SoundNode& n) -> const SoundTracks& {
-        const std::string key = L.uid + "/" + n.uid;
-        auto              hit = track_paths.find(key);
-        if (hit == track_paths.end()) {
-            SoundTracks st;
-            if (L.attached) return track_paths.emplace(key, st).first->second;  // 13-68 v2: its sources' own tracks
-            st.in_blend = LayerOf(L, n.uid).in_blend;
-            auto tpl = templates.find(L.uid);
-            if (tpl == templates.end()) tpl = templates.emplace(L.uid, TrackTemplateOf(store, L)).first;
-            st.path = SoundTemplatePath(store, L, n.uid, tpl->second);
-            hit = track_paths.emplace(key, st).first;
+    // Where a Sound of this item goes: its Library half once per Sound, the event's half per call.
+    std::map<std::string, HomeRequest> homes;
+    auto home_for = [&](const SoundLibrary& L, const SoundNode& n, const std::string& ev_rid,
+                        const std::string& part) -> HomeRequest {
+        auto hit = homes.find(L.uid + "/" + n.uid);
+        if (hit == homes.end()) {
+            HomeRequest h;
+            h.kind = LibraryKindOf(store, L, n.uid);
+            h.kind.Set("owner", guid);
+            h.apart = SeparateKeys(L);
+            h.name = NewHomeName(store, L, n.uid);
+            h.lands_in = EffectiveLandsIn(L, n.uid);
+            if (h.lands_in == kDefaultLandsIn) h.lands_in.clear();
+            h.anim_track = GetMediaItem_Track(item);
+            hit = homes.emplace(L.uid + "/" + n.uid, std::move(h)).first;
         }
-        return hit->second;
+        HomeRequest h = hit->second;
+        h.kind.Set("rid", ev_rid);
+        h.kind.Set("part", part);
+        return h;
     };
 
     // The events and their passes: the one list the follow (13-9) also reads (SoundEventsOf).
@@ -1183,6 +1146,12 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
                     }
                 CrossfadeAsButted as_butted(kept_items);
                 for (MediaItem* it : kept_items) FixLaneOverlap(nullptr, it);
+                if (!o.fill_passes && !o.sync && !lib->attached)
+                    if (const SoundNode* kn = FindNode(*lib, kd.node))
+                        for (MediaItem* it : kept_items) {
+                            PlacedTag tag;
+                            if (ReadPlacedTag(it, &tag)) RehomeMisplaced(nullptr, it, home_for(*lib, *kn, tag.rid, tag.pt));
+                        }
                 // 13-62i (D, P2): a kept item plays at the library's gain now (a volume changed since it was placed).
                 for (MediaItem* it : kept_items) {
                     PlacedTag tag;
@@ -1219,25 +1188,16 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
             const SoundNode*     n = FindNode(*lib, d.node);
             if (!n || d.pass < 0 || static_cast<size_t>(d.pass) >= passes.size()) continue;
             const double  pt = passes[static_cast<size_t>(d.pass)];
-            const SoundTracks&            sound_tracks = switch_path_for(*lib, *n);
-            const std::vector<TrackStep>& track_path = sound_tracks.path;
-            const std::string             track_mark = track_path.empty() ? std::string() : track_path.back().mark;
-            MediaTrack*                   switch_track = nullptr;
-            MediaTrack*                   pile_layer = nullptr;  // 13-16 B5: an NVK pile's layer track
+            MediaTrack*              home = nullptr;
+            MediaTrack*              pile_layer = nullptr;  // 13-16 B5: an NVK pile's layer track
+            std::vector<MediaTrack*> home_others;
             const FileSoundTarget*        file = nullptr;
             if (PlaysFromFile(*n)) {  // readied once per gesture, when first placed
                 auto ft = file_targets.find(n->uid);
                 if (ft == file_targets.end()) {
                     FileSoundTarget t;
                     std::string     why;
-                    // 13-13: with a Switch track path, the file only (no unused "layer N" track); its
-                    // Switch track once the file resolved, else (not made) its usual layer track.
-                    bool ok = PrepareFileSound(nullptr, lib_uid, n->uid, &t, &why, track_path.empty());
-                    if (ok && !track_path.empty() && !t.path.empty() &&
-                        !SwitchTrackFor(track_path, rep, n->uid, guid, e.t)) {
-                        t = FileSoundTarget{};
-                        ok = PrepareFileSound(nullptr, lib_uid, n->uid, &t, &why, true);
-                    }
+                    const bool ok = PrepareFileSound(nullptr, lib_uid, n->uid, &t, &why);
                     if (!ok) file_why[n->uid] = why.empty() ? "File not found: " + n->sound.source.asset.name : why;
                     ft = file_targets.emplace(n->uid, t).first;
                 }
@@ -1246,13 +1206,23 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
                     continue;
                 }
                 file = &ft->second;
-                switch_track = SwitchTrackFor(track_path, rep, n->uid, guid, e.t);  // the gesture's (cached)
-            } else if (!track_path.empty()) {
-                // Only once the source item resolved. An NVK pile outside any Blend keeps its own
-                // child tracks (13-13 T6); inside one, the layer track holds a child per pile track (B5).
-                MediaItem* src = FindItemByGuid(n->sound.source.item_guid);
-                if (src && !IsFolderItem(src)) switch_track = SwitchTrackFor(track_path, rep, n->uid, guid, e.t);
-                else if (src && sound_tracks.in_blend) pile_layer = SwitchTrackFor(track_path, rep, n->uid, guid, e.t);
+            }
+            if (!lib->attached) {
+                // Only once the source resolved (no track for a missing one). An NVK pile outside any Blend keeps its
+                // own child tracks (13-13 T6); inside one, the layer track holds a child per pile track (B5).
+                MediaItem*  src = file ? nullptr : FindItemByGuid(n->sound.source.item_guid);
+                const bool  pile = src && IsFolderItem(src);
+                if (file ? !file->path.empty() : src && (!pile || LayerOf(*lib, n->uid).in_blend)) {
+                    HomeRequest h = home_for(*lib, *n, rid, s.part_value);
+                    if (step.act != SlotAction::Place && !step.existing.empty())
+                        h.replaces = FindItemByGuid(ev->placed[static_cast<size_t>(step.existing.front())].item_guid);
+                    home = HomeTrackFor(nullptr, h, &home_others);
+                    if (!home) {
+                        AddLine(rep, ReportKind::Missing, "Could not make track " + h.name, n->uid, guid, e.t);
+                        continue;
+                    }
+                    if (pile) std::swap(home, pile_layer);
+                }
             }
             // 13-25 (D6): stale sync points measured now, over the file it plays.
             const SoundData& placed_data = PlacedDataFor(
@@ -1265,11 +1235,10 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
                 [file, n, &s]() { return file && !file->path.empty() ? file->path : PlacedSourcePath(*n, s.variation); },
                 measured_here);
             PlaceRequest  req = RequestFor(item, rid, ev->t, pt, *n, s, file, &placed_data, zone_peaks);
-            if (switch_track) {  // 13-13: every copy on its Switch-named track; 13-16: or its layer track
-                req.track = switch_track;
-                req.track_mark = track_mark;
-            } else if (req.track && file && req.track == file->track) {
-                req.track_mark = TrackMarkOf(req.track);  // 13-11's "layer N" track: RAV's, it spills too (B6)
+            if (home) {
+                req.track = home;
+                req.track_mark = HomeMarkOf(home);
+                req.other_tracks = home_others;
             }
             if (lib->attached && n->sound.source.kind == SoundSourceKind::Item) {
                 // 13-68 v2: an Attached library's sounds land on their source items' own tracks; a folder pile's
@@ -1289,7 +1258,7 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
                 }
             }
             if (pile_layer) {
-                const std::string layer_mark = track_mark;
+                const std::string layer_mark = HomeMarkOf(pile_layer);
                 req.pile_track = [pile_layer, layer_mark](MediaTrack* src_track, std::string* mark) -> MediaTrack* {
                     const std::string m = PileChildMark(layer_mark, TrackMarkOf(src_track));
                     MediaTrack*       t = EnsureMarkedChild(nullptr, pile_layer, TrackName(src_track), m);
@@ -1414,6 +1383,7 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
             }
             if (!r.error.empty())  // 13-62h review: placed in part (a piece could not be made): recorded, and said
                 AddLine(rep, ReportKind::Missing, NodeName(n) + ": " + r.error, n->uid, guid, e.t);
+            NotePlacedSounds(nullptr, r.items);
             if (o.counts) ++(step.act == SlotAction::Place ? o.counts->placed : o.counts->replaced);  // per sound, not per pile item
             if (g_items)
                 for (size_t k = 0; k < r.item_guids.size() && k < r.items.size(); ++k)
@@ -1858,7 +1828,6 @@ SoundReport PopulateItemsCounted(const std::vector<MediaItem*>& items, int* even
                 else busy.Item(where.item, where.items);  // 13-59: PopulateOne steps its events itself
                 PopulateOne(targets[k], store, o, rep, events);
             }
-            RefreshRavTrackNames(nullptr);  // 13-17 N3: the RAV tracks take their Library names
         }
         if (counts) {  // the details list says it too
             char buf[160];
@@ -1905,7 +1874,6 @@ SoundReport PopulateLoopPassesNoUndo(const std::vector<MediaItem*>& items)
                 if (l.text == kRecordTooLargeText) rep.lines.push_back(l);
             quiet.lines.clear();
         }
-        RefreshRavTrackNames(nullptr);  // 13-17 N3, as Populate
         UpdateArrange();
     } catch (...) {
         AddLine(rep, ReportKind::Blocked, "Internal error: the loop passes were not all filled", "", "", 0.0);
@@ -1946,7 +1914,6 @@ SoundReport SyncPlacedSounds(const SyncPlacedRequest& request, SyncCounts* count
                     PopulateOne(items[k], store, p, rep, nullptr);
                     ++c.repopulated;
                 }
-                if (!items.empty()) RefreshRavTrackNames(nullptr);  // 13-17 N3, as a Populate
             }
             SyncRun          run;
             run.scope.insert(request.scope.begin(), request.scope.end());

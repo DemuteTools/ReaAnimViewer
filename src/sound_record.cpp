@@ -404,12 +404,11 @@ Fields LibraryFields(const SoundLibrary& l)
     if (l.attached) f.push_back({"attached", "1"});  // 13-68 v2
     if (!l.attached_type.empty()) f.push_back({"atype", Enc(l.attached_type)});
     if (!l.ravlib_path.empty()) f.push_back({"ravlib", Enc(l.ravlib_path)});
-    if (!l.track_levels.empty()) f.push_back({"tpl", JoinEncoded(l.track_levels)});  // 13-39
-    if (l.overlaps_beside) f.push_back({"ovl", "beside"});  // 13-39d
+    if (!l.track_levels.empty()) f.push_back({"tpl", JoinEncoded(l.track_levels)});
     return f;
 }
 
-// 13-39 (T3): a Track template level word RAV knows (sound_tracks_plan.h); an unknown one is dropped when read.
+// A word of `tpl=` RAV knows; an unknown one is dropped when read.
 bool IsTemplateWord(const std::string& w)
 {
     if (w == "lib" || w == "blend" || w == "layer" || w == "end") return true;
@@ -437,10 +436,7 @@ Got SetLibrary(SoundLibrary& l, const std::string& k, const std::string& v)
     if (k == "atype") return G(ReadStr(v, &l.attached_type));
     if (k == "ravlib") return G(ReadStr(v, &l.ravlib_path));
     if (k == "tpl") return G(ReadTemplate(v, &l.track_levels));
-    if (k == "ovl") {  // 13-39d: "beside"; any other value = Inside
-        l.overlaps_beside = (v == "beside");
-        return Got::Ok;
-    }
+    if (k == "ovl") return Got::Ok;  // an older build's Overlaps choice, gone
     return Got::Unknown;
 }
 

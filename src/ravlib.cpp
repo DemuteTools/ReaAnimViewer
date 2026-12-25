@@ -300,7 +300,7 @@ bool AddRavlibLibrary(SoundStore& store, const SoundStore& file, const std::stri
         }
         for (PartSettings& ps : d.parts) ps.value = Mapped(vmap, ps.value);  // 13-62: the parts' own settings
     }
-    // 13-39 (T3): the Track template's Switch group levels follow the merged groups; a group the file does not
+    // "Separate tracks for each" follows the merged groups; a group the file does not
     // hold is dropped (it would be skipped for every sound anyway).
     {
         std::vector<std::string> levels;

@@ -70,9 +70,10 @@ struct PlaceRequest {
     double      offset_s = 0.0;
     MediaTrack* track = nullptr;  // nullptr = the entry's own tracks (Item only)
     // Story 13-16: `track` is a RAV track carrying this mark (sound_tracks.h): the item never
-    // overlaps another there (it spills onto the track's children, SettleOnLanes) and its tag
+    // overlaps another there (SettleOnLanes) and its tag
     // records the mark of the track it lands on (PlacedTag::tk). "" = neither (the source's track).
     std::string track_mark;
+    std::vector<MediaTrack*> other_tracks;  // where it may go instead when `track` has no room (SettleOnLanes)
     // B5: an NVK pile's member tracks: given a member's source child track, its destination track
     // and that track's mark (nullptr = the member's own track). Unset = as `track` says.
     std::function<MediaTrack*(MediaTrack* source_track, std::string* mark)> pile_track;

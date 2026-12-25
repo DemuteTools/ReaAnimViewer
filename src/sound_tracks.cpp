@@ -8,8 +8,10 @@
 
 #include <algorithm>
 #include <map>
+#include <set>
 
 #include "ravlib.h"
+#include "sound_record.h"
 #include "sound_project.h"
 
 namespace rav {
@@ -24,12 +26,8 @@ InsertTrackAtIndexFn     f_insert_track = nullptr;
 SetMediaTrackInfoValueFn f_set_track = nullptr;
 MoveMediaItemToTrackFn   f_move_item = nullptr;
 
-// The mark of a Switch-tree folder (IsSwitchTreeTrack): saved with the track in the project.
-constexpr const char* kSwitchTreeExt = "P_EXT:RAV_SWITCH_TREE";
 // 13-16 (B7): the mark of a track RAV made for sounds, saved with the track.
 constexpr const char* kTrackMarkExt = "P_EXT:RAV_TRACK";
-// 13-17 (N2): the name RAV last gave that track; a current name that differs = the user renamed it.
-constexpr const char* kGivenNameExt = "P_EXT:RAV_TRACK_NAME";
 
 // ---- 13-16: the gesture's marks and lanes ----
 
@@ -46,6 +44,12 @@ struct LaneItem {
 };
 std::map<MediaTrack*, std::vector<LaneItem>> g_lanes;  // track -> its items, the batch's
 
+// The project's placed sounds as RankHomes reads them (`g_placed_item`: the item of each), the batch's.
+std::vector<PlacedSound>             g_placed;
+std::vector<MediaItem*>              g_placed_item;
+bool                                 g_placed_read = false;
+std::map<std::string, SoundKind>     g_node_kinds;  // a Library node -> its half of the kind ("lib" "" = not one to follow)
+
 std::string ReadMark(MediaTrack* tr)
 {
     char buf[4096] = {};  // P_EXT copies the whole stored value
@@ -60,19 +64,11 @@ void SetTrackText(MediaTrack* tr, const char* key, const std::string& text)
     GetSetMediaTrackInfo_String(tr, key, buf.data(), true);
 }
 
-std::string ReadGivenName(MediaTrack* tr)
-{
-    char buf[4096] = {};
-    if (!tr || !GetSetMediaTrackInfo_String(tr, kGivenNameExt, buf, false)) return {};
-    return buf;
-}
-
-// Marks a track RAV just made (named so): its mark, and its name as the one RAV gave (13-17 N2).
+// Marks a track RAV just made.
 void WriteMark(MediaTrack* tr, const std::string& mark)
 {
     if (!tr || mark.empty()) return;
     SetTrackText(tr, kTrackMarkExt, mark);
-    SetTrackText(tr, kGivenNameExt, TrackName(tr));
     g_marks[mark] = tr;
 }
 
@@ -221,28 +217,11 @@ std::vector<std::pair<int, MediaTrack*>> LanesOf(ReaProject* proj, const std::st
     return out;
 }
 
-// The current name of the track carrying `mark` (NameForMark's pile source / "layer N" lookup).
-std::string NameOfMarkedTrack(ReaProject* proj, const std::string& mark)
+// A new overflow track k of `base`, right after `after` ("Footsteps01").
+MediaTrack* MakeLane(ReaProject* proj, MediaTrack* base, const std::string& base_mark, int k, MediaTrack* after)
 {
-    const std::map<std::string, MediaTrack*>& marks = Marks(proj);
-    auto                                      hit = marks.find(mark);
-    return hit != marks.end() ? TrackName(hit->second) : std::string();
-}
-
-void MarkSwitchTree(MediaTrack* tr);  // below
-
-// A new spill track k of `base`, named after the Library (13-17 N1: "Heel01"), else "<base name>01": its last
-// child (Inside), or, given `after` (13-39d Beside), a sibling right after that track (AddSiblingTrackAfter).
-MediaTrack* MakeLane(ReaProject* proj, MediaTrack* base, const std::string& base_mark, int k, MediaTrack* after = nullptr)
-{
-    const std::string lane = LaneMark(base_mark, k);
-    std::string       name = NameForMark(GetSoundStore(proj), lane,
-                                         [proj](const std::string& m) { return NameOfMarkedTrack(proj, m); });
-    if (name.empty()) name = NumberedName(TrackName(base), k);
-    MediaTrack* t = after ? AddSiblingTrackAfter(proj, after, name) : AddChildTrack(proj, base, name);
-    if (t) WriteMark(t, lane);
-    // 13-39d: a Beside lane of a Switch-tree track sits beside it in the Lands-in folder: never a "layer N" track.
-    if (t && after && IsSwitchTreeTrack(base)) MarkSwitchTree(t);
+    MediaTrack* t = AddSiblingTrackAfter(proj, after, NumberedName(TrackName(base), k));
+    if (t) WriteMark(t, LaneMark(base_mark, k));
     return t;
 }
 
@@ -258,7 +237,7 @@ std::vector<int> TrackDepths(ReaProject* proj)
     return depths;
 }
 
-// 13-39d: the track a new Beside lane goes right after: the beside lane with the highest k (a lane under the same
+// The track a new overflow track goes right after: the one with the highest k (under the same
 // parent as `base`), else `base`.
 MediaTrack* BesideAnchor(ReaProject* proj, MediaTrack* base, const std::vector<std::pair<int, MediaTrack*>>& lanes)
 {
@@ -273,25 +252,113 @@ MediaTrack* BesideAnchor(ReaProject* proj, MediaTrack* base, const std::vector<s
     return base;
 }
 
-// The tag's tk of an item RAV moved to another lane.
-void Retag(MediaItem* it, const std::string& mark)
-{
-    PlacedTag tag;
-    if (!ReadPlacedTag(it, &tag) || tag.tk == mark) return;
-    tag.tk = mark;
-    WritePlacedTag(it, tag);
-}
-
 double DepthOf(MediaTrack* tr)
 {
     return tr ? GetMediaTrackInfo_Value(tr, "I_FOLDERDEPTH") : 0.0;
 }
 
-void MarkSwitchTree(MediaTrack* tr)
+// The Library half of a node's kind, looked up once a batch. False for a node no library of the project plays.
+bool NodeKind(const std::string& node, SoundKind* out)
 {
-    if (!tr || IsSwitchTreeTrack(tr)) return;
-    char one[] = "1";
-    GetSetMediaTrackInfo_String(tr, kSwitchTreeExt, one, true);
+    auto hit = g_node_kinds.find(node);
+    if (hit == g_node_kinds.end()) {
+        SoundKind         k;
+        const SoundStore& store = GetSoundStore(nullptr);
+        for (const SoundLibrary& l : store.libraries)
+            if (!l.attached && FindNode(l, node)) {
+                k = LibraryKindOf(store, l, node);
+                break;
+            }
+        hit = g_node_kinds.emplace(node, std::move(k)).first;
+    }
+    *out = hit->second;
+    return !out->v.empty();
+}
+
+// A placed item as a PlacedSound. False when it is none to follow (not populated, an Attached library's, a deleted node).
+bool ReadPlaced(ReaProject* proj, MediaItem* it, PlacedSound* out)
+{
+    PlacedTag tag;
+    if (!it || !ReadPlacedTag(it, &tag) || tag.own != Ownership::Populated || !NodeKind(tag.node, &out->kind)) return false;
+    if (tag.tk.empty()) return false;  // on its source's own track, never a choice of track
+    out->kind.Set("rid", tag.rid);
+    out->kind.Set("owner", tag.owner);
+    out->kind.Set("part", tag.pt);
+    MediaTrack* on = GetMediaItem_Track(it);
+    MediaTrack* home = on;
+    out->by_user = on != FindTrackByMark(proj, tag.tk);
+    if (!out->by_user) {  // where RAV put it: an overflow or a pile's member track counts for the track it belongs to
+        std::string       mark = tag.tk, base;
+        const bool        lane = LaneOfMark(mark, &base) > 0;
+        const std::string pile = PileChildBase(lane ? base : mark);
+        if (!pile.empty()) mark = pile;
+        else if (lane) mark = base;
+        MediaTrack* b = mark != tag.tk ? FindTrackByMark(proj, mark) : nullptr;
+        if (b && (!pile.empty() || DepthOf(b) < 1.0)) home = b;  // an older spill folder holds no sound itself
+    }
+    out->home = HomeMarkOf(home);
+    return !out->home.empty();
+}
+
+// The project's placed sounds: read once a batch, every call outside one.
+const std::vector<PlacedSound>& Placed(ReaProject* proj)
+{
+    if (g_batch > 0 && g_placed_read) return g_placed;
+    g_placed.clear();
+    g_placed_item.clear();
+    g_node_kinds.clear();
+    for (int i = 0, n = CountMediaItems(proj); i < n; ++i) {
+        PlacedSound p;
+        MediaItem*  it = GetMediaItem(proj, i);
+        if (!ReadPlaced(proj, it, &p)) continue;
+        g_placed.push_back(std::move(p));
+        g_placed_item.push_back(it);
+    }
+    g_placed_read = g_batch > 0;
+    return g_placed;
+}
+
+void DropPlaced(MediaItem* it)
+{
+    const auto at = std::find(g_placed_item.begin(), g_placed_item.end(), it);
+    if (at == g_placed_item.end()) return;
+    g_placed.erase(g_placed.begin() + (at - g_placed_item.begin()));
+    g_placed_item.erase(at);
+}
+
+// The track a new one goes right after: the overflow tracks of `like` (the sounds most like it), else the animation's
+// track and the tracks of sounds that already follow it.
+MediaTrack* NewHomeAnchor(ReaProject* proj, const HomeRequest& req, const std::string& like)
+{
+    if (MediaTrack* t = FindTrackByMark(proj, like)) return BesideAnchor(proj, t, LanesOf(proj, like));
+    MediaTrack* at = req.anim_track;
+    int         i = TrackIndex(proj, at);
+    if (i < 0) return nullptr;
+    const std::vector<int> depths = TrackDepths(proj);
+    if (depths[static_cast<size_t>(i)] >= 1) return at;  // a folder: after its last track (AddSiblingTrackAfter)
+    std::set<MediaTrack*> used;
+    for (MediaItem* it : g_placed_item) used.insert(GetMediaItem_Track(it));
+    for (int j = i + 1; j < static_cast<int>(depths.size()) && ParentOfDepth(depths, j) == ParentOfDepth(depths, i); ++j) {
+        MediaTrack* t = GetTrack(proj, j);
+        if (!used.count(t) || depths[static_cast<size_t>(j)] >= 1) break;
+        at = t;
+    }
+    return at;
+}
+
+// The track the user named as this library's "Lands in": a folder named so, else any track (it becomes a folder at its
+// first child), else a new folder at the bottom.
+MediaTrack* LandsInTrack(ReaProject* proj, const std::string& name)
+{
+    MediaTrack* plain = nullptr;
+    const int   n = CountTracks(proj);
+    for (int i = 0; i < n; ++i) {
+        MediaTrack* t = GetTrack(proj, i);
+        if (!t || TrackName(t) != name) continue;
+        if (DepthOf(t) >= 1.0) return t;
+        if (!plain) plain = t;
+    }
+    return plain ? plain : AddTrackAt(proj, n, name);
 }
 
 }  // namespace
@@ -302,7 +369,6 @@ void InitSoundTracks(void* (*get_func)(const char* name))
     f_insert_track = reinterpret_cast<InsertTrackAtIndexFn>(get_func("InsertTrackAtIndex"));
     f_set_track = reinterpret_cast<SetMediaTrackInfoValueFn>(get_func("SetMediaTrackInfo_Value"));
     f_move_item = reinterpret_cast<MoveMediaItemToTrackFn>(get_func("MoveMediaItemToTrack"));
-    SetSoundStoreEditHook(&RefreshRavTrackNames);  // 13-17 N3: a Library rename renames the tracks
 }
 
 bool CanMakeTracks()
@@ -393,85 +459,75 @@ MediaTrack* AddSiblingTrackAfter(ReaProject* proj, MediaTrack* anchor, const std
     return t;
 }
 
-bool IsSwitchTreeTrack(MediaTrack* tr)
+std::string HomeMarkOf(MediaTrack* tr)
 {
-    char buf[4096] = {};  // P_EXT copies the whole stored value (see video_timeline.cpp)
-    return tr && GetSetMediaTrackInfo_String(tr, kSwitchTreeExt, buf, false) && buf[0] == '1';
+    const std::string g = tr ? TrackGuidText(tr) : std::string();
+    return g.empty() ? std::string() : GuidTrackMark(g);
 }
 
-MediaTrack* EnsureTrackPath(ReaProject* proj, const std::vector<TrackStep>& path, std::string* failed)
+MediaTrack* HomeTrackFor(ReaProject* proj, const HomeRequest& req, std::vector<MediaTrack*>* others)
 {
-    if (failed) failed->clear();
-    if (path.empty()) return nullptr;
-    auto fail = [&](const std::string& name) -> MediaTrack* {
-        if (failed) *failed = name;
-        return nullptr;
-    };
-    if (!CanMakeTracks()) return fail(path.front().name);
-    // 13-16 (B7): the deepest level found by its mark, wherever the user put it.
-    MediaTrack* cur = nullptr;
-    size_t      from = 1;
-    {
-        const std::map<std::string, MediaTrack*>& marks = Marks(proj);
-        for (size_t k = path.size(); k-- > 1 && !cur;) {
-            if (path[k].mark.empty()) continue;
-            auto hit = marks.find(path[k].mark);
-            if (hit != marks.end() && hit->second && TrackIndex(proj, hit->second) >= 0) {
-                cur = hit->second;
-                from = k + 1;
+    if (others) others->clear();
+    const std::vector<PlacedSound>& placed = Placed(proj);
+    if (req.replaces) {
+        // A sound replaced stays where it is, unless its new values have tracks of their own.
+        const auto at = std::find(g_placed_item.begin(), g_placed_item.end(), req.replaces);
+        if (at != g_placed_item.end()) {
+            const PlacedSound& was = placed[static_cast<size_t>(at - g_placed_item.begin())];
+            bool               stays = was.by_user;
+            if (!stays) {
+                stays = !IsMisplaced(placed, was.home, was.kind, req.apart);
+                for (const std::string& k : req.apart) stays = stays && was.kind.Get(k) == req.kind.Get(k);
             }
+            if (stays)
+                if (MediaTrack* t = FindTrackByMark(proj, was.home)) return t;
         }
     }
-    if (!cur) {
-        // The top level: a folder track named so (FolderFor's step 2), else any track named so (13-39 mockup v1
-        // answer 6: a plain track picked as Lands in becomes a folder at its first child, AddChildTrack), else a
-        // new folder at the bottom.
-        const int   n = CountTracks(proj);
-        MediaTrack* plain = nullptr;
-        for (int i = 0; i < n && !cur; ++i) {
-            MediaTrack* t = GetTrack(proj, i);
-            if (!t || TrackName(t) != path.front().name) continue;
-            if (DepthOf(t) >= 1.0) cur = t;
-            else if (!plain) plain = t;
-        }
-        if (!cur) cur = plain;
-        if (!cur) {
-            cur = AddTrackAt(proj, n, path.front().name);
-            if (!cur) return fail(path.front().name);
-            f_set_track(cur, "I_FOLDERDEPTH", 1.0);
-        }
+    MediaTrack* home = nullptr;
+    for (const std::string& h : RankHomes(placed, req.kind, req.apart)) {
+        MediaTrack* t = FindTrackByMark(proj, h);
+        if (!t) continue;
+        if (!home) home = t;
+        else if (others) others->push_back(t);
     }
-    // Each next level: a marked one is made (none found above); an unmarked one among the
-    // parent's direct children by name (13-13), made last when missing.
-    for (size_t k = from; k < path.size(); ++k) {
-        MediaTrack* next = nullptr;
-        const int   fi = TrackIndex(proj, cur);
-        if (fi < 0) return fail(path[k].name);
-        if (path[k].mark.empty() && DepthOf(cur) >= 1.0) {
-            int                      last = fi, beyond = 0;
-            const std::vector<int>   kids = DirectChildren(proj, fi, &last, &beyond);
-            std::vector<std::string> names;
-            std::vector<MediaTrack*> tracks;
-            for (int j : kids) {
-                MediaTrack* t = GetTrack(proj, j);
-                // The library folder (k == 1) is a Switch-tree folder or a folder: a Lands-in
-                // folder's plain child named so is a layer track, never taken.
-                if (k == 1 && !IsSwitchTreeTrack(t) && DepthOf(t) < 1.0) continue;
-                names.push_back(TrackName(t));
-                tracks.push_back(t);
-            }
-            const int m = MatchChildTrack(names, path[k].name);
-            if (m >= 0) next = tracks[static_cast<size_t>(m)];
-        }
-        if (!next) {
-            next = AddChildTrack(proj, cur, path[k].name);
-            if (next) WriteMark(next, path[k].mark);
-        }
-        if (!next) return fail(path[k].name);
-        if (k == 1) MarkSwitchTree(next);  // the library folder: never a layer track (PickLayerChild)
-        cur = next;
+    if (home || !CanMakeTracks()) return home;
+    if (!req.lands_in.empty()) return AddChildTrack(proj, LandsInTrack(proj, req.lands_in), req.name);
+    const std::vector<std::string> like = RankHomes(placed, req.kind, {"lib"});
+    MediaTrack*                    after = NewHomeAnchor(proj, req, like.empty() ? std::string() : like.front());
+    return after ? AddSiblingTrackAfter(proj, after, req.name) : AddTrackAt(proj, CountTracks(proj), req.name);
+}
+
+bool RehomeMisplaced(ReaProject* proj, MediaItem* item, const HomeRequest& req)
+{
+    const std::vector<PlacedSound>& placed = Placed(proj);
+    const auto                      at = std::find(g_placed_item.begin(), g_placed_item.end(), item);
+    if (at == g_placed_item.end()) return false;
+    const PlacedSound was = placed[static_cast<size_t>(at - g_placed_item.begin())];
+    PlacedTag         tag;
+    if (was.by_user || !IsMisplaced(placed, was.home, was.kind, req.apart) || !ReadPlacedTag(item, &tag)) return false;
+    std::string base;
+    if (!PileChildBase(LaneOfMark(tag.tk, &base) > 0 ? base : tag.tk).empty()) return false;  // a pile stays whole
+    std::vector<MediaTrack*> others;
+    MediaTrack*              home = HomeTrackFor(proj, req, &others);
+    if (!home) return false;
+    const std::string landed = SettleOnLanes(proj, item, home, HomeMarkOf(home), others);
+    if (landed.empty()) return false;
+    tag.tk = landed;
+    WritePlacedTag(item, tag);
+    NotePlacedSounds(proj, {item});
+    return true;
+}
+
+void NotePlacedSounds(ReaProject* proj, const std::vector<MediaItem*>& items)
+{
+    if (g_batch <= 0 || !g_placed_read) return;
+    for (MediaItem* it : items) {
+        DropPlaced(it);
+        PlacedSound p;
+        if (!ReadPlaced(proj, it, &p)) continue;
+        g_placed.push_back(std::move(p));
+        g_placed_item.push_back(it);
     }
-    return cur;
 }
 
 // ---- Story 13-16 ---------------------------------------------------------------------------------
@@ -487,6 +543,9 @@ void TracksBatch(bool on)
         g_marks.clear();
         g_marks_read = false;
         g_lanes.clear();
+        g_placed.clear();
+        g_placed_item.clear();
+        g_placed_read = false;
     }
 }
 
@@ -524,81 +583,27 @@ MediaTrack* EnsureMarkedChild(ReaProject* proj, MediaTrack* parent, const std::s
     return t;
 }
 
-std::string SettleOnLanes(ReaProject* proj, MediaItem* item, MediaTrack* base, const std::string& base_mark)
+std::string SettleOnLanes(ReaProject* proj, MediaItem* item, MediaTrack* base, const std::string& base_mark,
+                          const std::vector<MediaTrack*>& others)
 {
     if (!item || !base || base_mark.empty() || !f_move_item) return {};
     const LaneSpan span = CandidateSpan(item);
+    auto fits = [&](MediaTrack* t) { return FitsLane(SpansOn(t, item, &span), span); };
     auto stay = [&]() -> std::string {  // on the track itself
         if (!MoveToTrack(item, base)) return {};
         RefreshLaneItem(item);
         return base_mark;
     };
-    std::vector<std::pair<int, MediaTrack*>> lanes = LanesOf(proj, base_mark);
-    if (OverlapsBesideFor(GetSoundStore(proj), base_mark)) {
-        // 13-39d Beside (O2): the track itself while it fits, else the first spill track that fits, else a new one
-        // right after the track (and its beside spill tracks). Nothing already placed moves.
-        std::vector<int>                   ks;
-        std::vector<std::vector<LaneSpan>> lane_spans;
-        for (const auto& l : lanes) {
-            ks.push_back(l.first);
-            lane_spans.push_back(SpansOn(l.second, item, &span));
-        }
-        bool      made = false;
-        const int k = PickBesideK(SpansOn(base, item, &span), ks, lane_spans, span, &made);
-        if (k == 0) return stay();
-        MediaTrack* to = nullptr;
-        if (made) to = MakeLane(proj, base, base_mark, k, BesideAnchor(proj, base, lanes));
-        else
-            for (const auto& l : lanes)
-                if (l.first == k) to = l.second;
-        if (!to || !MoveToTrack(item, to)) return stay();
-        return LaneMark(base_mark, k);
-    }
-    if (lanes.empty()) {
-        // A plain track: the items on it and their tags' tk (PlanSpill picks who moves).
-        std::vector<MediaItem*>  on;
-        std::vector<std::string> tks;
-        for (const LaneItem& l : LaneItems(base))
-            if (l.item != item) on.push_back(l.item);
-        const std::vector<LaneSpan> spans = SpansOn(base, item, &span);  // same order as `on`
-        // 13-19: PlanSpill stays exactly when the item fits; the tags (a read per item on the track,
-        // for every sound placed) are read only when it spills.
-        if (FitsLane(spans, span)) return stay();
-        for (MediaItem* it : on) {
-            PlacedTag tag;
-            tks.push_back(ReadPlacedTag(it, &tag) ? tag.tk : std::string());
-        }
-        SpillPlan plan;
-        if (!PlanSpill(spans, tks, base_mark, span, &plan)) return stay();
-        std::vector<MediaTrack*> made;
-        for (int k = 1; k <= plan.lanes; ++k) {
-            MediaTrack* t = MakeLane(proj, base, base_mark, k);
-            if (!t) break;
-            made.push_back(t);
-        }
-        if (static_cast<int>(made.size()) < plan.lanes) return stay();  // could not make them: left there
-        for (size_t i = 0; i < on.size(); ++i) {
-            const int l = plan.lane_of[i];
-            if (l >= 0 && MoveToTrack(on[i], made[static_cast<size_t>(l)])) Retag(on[i], LaneMark(base_mark, l + 1));
-        }
-        if (!MoveToTrack(item, made[static_cast<size_t>(plan.item_lane)])) return stay();
-        return LaneMark(base_mark, plan.item_lane + 1);
-    }
-    // Spilled already: the first child that fits, else a new one (PickLaneK).
-    std::vector<int>                   ks;
-    std::vector<std::vector<LaneSpan>> lane_spans;
-    for (const auto& l : lanes) {
-        ks.push_back(l.first);
-        lane_spans.push_back(SpansOn(l.second, item, &span));
-    }
-    bool        made = false;
-    const int   k = PickLaneK(ks, lane_spans, span, &made);
-    MediaTrack* to = nullptr;
-    if (made) to = MakeLane(proj, base, base_mark, k);
-    else
-        for (const auto& l : lanes)
-            if (l.first == k) to = l.second;
-    if (!to || !MoveToTrack(item, to)) return stay();
+    if (fits(base)) return stay();
+    // Its overflow tracks, then the other tracks where such sounds already are, else a new one right after.
+    const std::vector<std::pair<int, MediaTrack*>> lanes = LanesOf(proj, base_mark);
+    for (const auto& l : lanes)
+        if (fits(l.second) && MoveToTrack(item, l.second)) return LaneMark(base_mark, l.first);
+    for (MediaTrack* t : others)
+        if (t != base && fits(t) && MoveToTrack(item, t)) return HomeMarkOf(t);
+    const int   k = lanes.empty() ? 1 : lanes.back().first + 1;
+    MediaTrack* made = MakeLane(proj, base, base_mark, k, BesideAnchor(proj, base, lanes));
+    if (!made || !MoveToTrack(item, made)) return stay();
     return LaneMark(base_mark, k);
 }
 
@@ -616,7 +621,7 @@ bool FixLaneOverlap(ReaProject* proj, MediaItem* item)
     if (FitsLane(SpansOn(cur, item, &me), me)) return false;
     MediaTrack* base = base_mark == tag.tk ? cur : FindTrackByMark(proj, base_mark);
     if (!base) return false;
-    const std::string landed = SettleOnLanes(proj, item, base, base_mark);
+    const std::string landed = SettleOnLanes(proj, item, base, base_mark, {});
     if (landed.empty() || landed == tag.tk) return false;
     tag.tk = landed;
     WritePlacedTag(item, tag);
@@ -625,7 +630,9 @@ bool FixLaneOverlap(ReaProject* proj, MediaItem* item)
 
 void ForgetLaneItem(MediaItem* item)
 {
-    if (item && g_batch > 0) DropLaneItem(item);
+    if (!item || g_batch <= 0) return;
+    DropLaneItem(item);
+    DropPlaced(item);
 }
 
 void RefreshLaneItem(MediaItem* item)
@@ -634,50 +641,6 @@ void RefreshLaneItem(MediaItem* item)
     DropLaneItem(item);
     auto hit = g_lanes.find(GetMediaItem_Track(item));
     if (hit != g_lanes.end()) hit->second.push_back(SpanItem(item));
-}
-
-// ---- Story 13-17 ---------------------------------------------------------------------------------
-
-bool RefreshRavTrackNames(ReaProject* proj)
-{
-    try {
-        const int n = CountTracks(proj);
-        if (n <= 0) return false;
-        // One scan: each track's mark (its own, and its GUID's) -> its current name.
-        std::vector<MediaTrack*>           tracks;
-        std::vector<std::string>           marks;
-        std::map<std::string, std::string> names;
-        for (int i = 0; i < n; ++i) {
-            MediaTrack* t = GetTrack(proj, i);
-            if (!t) continue;
-            const std::string m = ReadMark(t);
-            const std::string name = TrackName(t);
-            if (!m.empty()) {
-                tracks.push_back(t);
-                marks.push_back(m);
-                names.emplace(m, name);  // the first one when copied (as Marks)
-            }
-            const std::string g = TrackGuidText(t);
-            if (!g.empty()) names[GuidTrackMark(g)] = name;
-        }
-        if (tracks.empty()) return false;
-        const SoundStore& store = GetSoundStore(proj);
-        auto name_of = [&names](const std::string& m) {
-            auto hit = names.find(m);
-            return hit != names.end() ? hit->second : std::string();
-        };
-        bool changed = false;
-        for (size_t i = 0; i < tracks.size(); ++i) {
-            const std::string want = NameForMark(store, marks[i], name_of);
-            const TrackRename r = PlanTrackRename(TrackName(tracks[i]), ReadGivenName(tracks[i]), want);
-            if (r.rename) SetTrackText(tracks[i], "P_NAME", want);
-            if (r.record) SetTrackText(tracks[i], kGivenNameExt, want);
-            changed = changed || r.rename || r.record;
-        }
-        return changed;
-    } catch (...) {
-        return false;
-    }
 }
 
 }  // namespace rav

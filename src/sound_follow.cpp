@@ -546,7 +546,7 @@ void DrawHandEditRow(ReaProject* proj)
     const std::string label = std::string(HandEditRuleText(kRules[sel])) + " \xE2\x96\xBE##sndhandedit";
     if (ui::SolidButton(label.c_str())) ImGui::OpenPopup("##sndhandedit");
     ui::ItemTipText("What Sync does to a placed sound you changed by hand in REAPER\n"
-                    "(volume, fades, position, length). Per project, one undo point.");
+                    "(volume, fades, position, length). Per project.");
     if (ui::BeginMenuPopup("##sndhandedit")) {
         ui::MenuCaption("HAND-EDITED PLACED SOUNDS, ON SYNC");
         for (int i = 0; i < 3; ++i)

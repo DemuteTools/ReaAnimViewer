@@ -147,10 +147,10 @@ std::string ClearConfirmText(const ItemClearCounts& c)
     add(c.markers, "marker", "markers");
     add(c.sounds, "sound", "sounds");
     if (c.sounds > 0 && c.attached > 0) parts.back() += " (" + std::to_string(c.attached) + " attached by you)";
-    if (parts.empty()) return "Its settings are removed. One undo step.";
+    if (parts.empty()) return "Its settings are removed.";
     std::string out;
     for (size_t i = 0; i < parts.size(); ++i) out += (i ? kDot : "") + parts[i];
-    return out + (parts.size() == 1 && last == 1 ? " is" : " are") + " removed. One undo step.";
+    return out + (parts.size() == 1 && last == 1 ? " is" : " are") + " removed.";
 }
 
 std::string ClearDoneText(const ItemClearCounts& c)

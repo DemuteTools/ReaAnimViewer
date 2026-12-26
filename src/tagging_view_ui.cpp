@@ -3149,7 +3149,7 @@ void RolesWindow(const TaggingModel& m)
             ImGui::SameLine(0.0f, ui::Dp(6.0f));
             if (ui::SolidButton("Import...##rimport") && writable && !TaggingHasPendingDialog())
                 RolesRequestDialog(PendingDialog::Kind::RolesImport, m);
-            ui::ItemTip("Reads a role .csv file into your roles and this skeleton's bones (Ctrl+Z undoes it)");
+            ui::ItemTip("Reads a role .csv file into your roles and this skeleton's bones");
             if (!writable) ImGui::EndDisabled();
             // Export works from what is shown, even when roles.txt cannot be read.
             ImGui::SameLine(0.0f, ui::Dp(4.0f));
@@ -3228,7 +3228,7 @@ void DrawPoolLine(const TaggingModel& m)
     const float after_text = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + ui::Dp(6.0f);
     ui::ItemTipText(linked ? "Linked items play the same animation file and share one tagging: rules, thresholds,\n"
                                    "item options, preset and events. A change on one reaches every linked item, markers\n"
-                                   "included, in one undo step. Each item places the events on its own position, trim\n"
+                                   "included. Each item places the events on its own position, trim\n"
                                    "and rate. Commit and Cancel act on every linked item of the selected ones."
                                  : "This item's tagging is its own: a change on it reaches no other item.\n"
                                    "A duplicate of it is linked to it.");
@@ -3238,8 +3238,8 @@ void DrawPoolLine(const TaggingModel& m)
     if (ui::SolidButton(label)) Later([item]() { TaggingMakeUnique(item); });
     if (!linked) ImGui::EndDisabled();
     ui::ItemTipText(linked ? "Gives this item a tagging of its own, as it is now: from then on a change on it no\n"
-                                   "longer reaches the linked items, nor theirs this one. One undo step (Ctrl+Z links it\n"
-                                   "back). A duplicate of it is linked to it. Also: action \"RAV: Tagging - Make tagging unique\n"
+                                   "longer reaches the linked items, nor theirs this one.\n"
+                                   "A duplicate of it is linked to it. Also: action \"RAV: Tagging - Make tagging unique\n"
                                    "(selected items)\"."
                                  : "Made unique: Ctrl+Z right after Make unique links it back.");
 }
@@ -4991,12 +4991,12 @@ void DrawAutoDetect(const TaggingModel& m, const ItemRules& rules, float w)
     const bool clicked = lit ? ui::PrimaryButton("Detect##autodetect", ImVec2(w, 0.0f))
                              : ui::SolidButton("Detect##autodetect", ImVec2(w, 0.0f));
     if (!can) ImGui::EndDisabled();
-    ui::ItemTipText(pending ? "Adds the ticked types to this item and removes the unticked ones (one undo "
-                              "point).\nYour corrections stay, except on a type you untick.\n"
+    ui::ItemTipText(pending ? "Adds the ticked types to this item and removes the unticked ones.\n"
+                              "Your corrections stay, except on a type you untick.\n"
                               "A side or part that finds no event gets the lowest sensitivity that finds one."
                     : search_waiting
                         ? "A ticked type finds no event on a side or part: Detect raises its sensitivity\n"
-                          "to the lowest that finds one, up to 100 % (one undo point)."
+                          "to the lowest that finds one, up to 100 %."
                         : "Tick or untick a type, or switch Combined / Separate or Only after a Grab, then Detect.\n"
                           "Sensitivity and offset of a detected type apply at once.");
     if (clicked) {
@@ -5330,8 +5330,8 @@ void DrawClearItemRow(const TaggingModel& m)
                                                  : "Nothing to clear: this item and its linked copies have no rules, events or markers\n"
                                                    "from RAV.")
                         : kWithSounds ? "Removes this item's rules, events, markers, sound settings and sounds, and its "
-                                        "linked copies'.\nOne undo step."
-                                      : "Removes this item's rules, events and markers, and its linked copies'.\nOne undo step.");
+                                        "linked copies'."
+                                      : "Removes this item's rules, events and markers, and its linked copies'.");
     }
     if (!g_clear.note.empty() && g_clear.note_item == m.item) ui::ToneText(g_clear.note, ui::kMuted, /*wrap=*/true);
 }
@@ -5743,7 +5743,7 @@ void DrawMoreButton(const TaggingModel& m, float side)
         const bool busy = PopulateHasPending();
         const bool nothing = !m.item || !ClearItemHasData(m.item);
         ImGui::PushStyleColor(ImGuiCol_Text, ui::Col(ui::kWarn));
-        if (ui::MenuEntry("Clear item data...", "1 undo step", false, !busy && !nothing)) ask_clear = true;
+        if (ui::MenuEntry("Clear item data...", nullptr, false, !busy && !nothing)) ask_clear = true;
         ImGui::PopStyleColor();
         ui::ItemTipText(busy      ? "Populate is running."
                         : nothing ? (kWithSounds ? "Nothing to clear: this item and its linked copies have no rules, events, markers,\n"
@@ -5751,8 +5751,8 @@ void DrawMoreButton(const TaggingModel& m, float side)
                                                  : "Nothing to clear: this item and its linked copies have no rules, events or markers\n"
                                                    "from RAV.")
                         : kWithSounds ? "Removes this item's rules, events, markers, sound settings and sounds, and its "
-                                        "linked copies'.\nOne undo step (it asks first)."
-                                      : "Removes this item's rules, events and markers, and its linked copies'.\nOne undo step (it asks first).");
+                                        "linked copies'.\nIt asks first."
+                                      : "Removes this item's rules, events and markers, and its linked copies'.\nIt asks first.");
         ui::EndMenuPopup();
     }
     if (ask_clear && m.item) {
@@ -5801,7 +5801,7 @@ void DrawFooter(const TaggingModel& m, const ItemRules& rules)
         ui::ItemTipText(run == 0  ? "Select the items to tag (items with rules) in REAPER."
                         : nothing ? "The selected items' markers are up to date: no preview to commit."
                                   : "Writes the markers of every selected item that has rules, each with its own "
-                                    "rules,\nand removes their previews. Replaces only RAV's markers. One undo point.\n"
+                                    "rules,\nand removes their previews. Replaces only RAV's markers.\n"
                                     "Items linked to a selected one (same animation file) are committed too.\n"
                                     "Where they go (take, project or both): the ... menu at the end of the status line.");
         ImGui::SameLine();
@@ -5811,7 +5811,7 @@ void DrawFooter(const TaggingModel& m, const ItemRules& rules)
         ui::ItemTipText(with_rules == 0 ? "Select the items to tag (items with rules) in REAPER."
                                         : "Deletes the preview markers of every selected item that has rules and "
                                           "puts\ntheir rules, thresholds and events back as they were at the last "
-                                          "Commit. One undo point.\nItems linked to a selected one get the same "
+                                          "Commit.\nItems linked to a selected one get the same "
                                           "rules, thresholds and events back.");
     }
     // Line 2, the sounds: Populate, Reshuffle, Repopulate, Attach.

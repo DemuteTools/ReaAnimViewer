@@ -82,8 +82,8 @@ std::string PoolOnlyRecord(const std::string& raw);
 
 // The confirm band: "Clear this item and its 2 linked copies?" / "Clear this item?".
 std::string ClearConfirmTitle(int copies);
-// "42 events · 12 rules · 84 markers · 37 sounds (3 attached by you) are removed. One undo step."
-// (zero parts left out; none left: "Its settings are removed. One undo step.").
+// "42 events · 12 rules · 84 markers · 37 sounds (3 attached by you) are removed."
+// (zero parts left out; none left: "Its settings are removed.").
 std::string ClearConfirmText(const ItemClearCounts& c);
 // After the gesture: "Cleared: 1 item + 2 copies · 37 sounds removed".
 std::string ClearDoneText(const ItemClearCounts& c);

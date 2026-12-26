@@ -562,12 +562,12 @@ static void TestLibrariesAndMisc()
         CHECK(FirstByStem({"E:/z/Grip.wav", "E:/A/grip.flac", "E:/b/Other.wav"}, "Grip") == "E:/A/grip.flac");
         CHECK(FirstByStem({"E:/b/Other.wav"}, "Grip").empty());
         // Search a folder's toast.
-        CHECK(SearchToastText(5, 2, "E:\\Boom", 3) == "Found 5 in E:\\Boom (2 by name: check them), 3 still missing. Ctrl+Z undoes.");
-        CHECK(SearchToastText(4, 0, "E:\\Boom", 0) == "Found 4 in E:\\Boom. Ctrl+Z undoes.");
+        CHECK(SearchToastText(5, 2, "E:\\Boom", 3) == "Found 5 in E:\\Boom (2 by name: check them), 3 still missing");
+        CHECK(SearchToastText(4, 0, "E:\\Boom", 0) == "Found 4 in E:\\Boom");
         CHECK(SearchToastText(0, 0, "E:\\Boom", 2) == "Nothing found in E:\\Boom, 2 still missing");
         // A sound with several candidates stays missing: said so.
         CHECK(SearchToastText(3, 0, "E:\\Boom", 2, 2) ==
-              "Found 3 in E:\\Boom, 2 still missing, 2 with several candidates: Locate them one by one. Ctrl+Z undoes.");
+              "Found 3 in E:\\Boom, 2 still missing, 2 with several candidates: Locate them one by one");
         CHECK(SearchToastText(0, 0, "E:\\Boom", 1, 1) == "Nothing found in E:\\Boom, 1 still missing, 1 with several candidates: Locate it");
         CHECK(AmbiguousText(0).empty());
         const std::string tip = MissingTip({{"a", "Hit", MissingWhy::ItemGoneFileKnown}, {"b", "Step", MissingWhy::FileNotFound}});

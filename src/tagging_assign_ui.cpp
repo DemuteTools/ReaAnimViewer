@@ -958,7 +958,7 @@ void SectionAll(const std::string& id, const std::vector<std::string>& fold_ids)
     g.folded[id] = false;
     for (const std::string& q : fold_ids) g.closed[q] = all_open;
     NoteView(std::string(all_open ? "Collapsed" : "Expanded") + " every row of " +
-             (id == "rules" ? "Bone rules" : id == "auto" ? "Smart Detection" : "Body parts") + " (view only, no undo point).");
+             (id == "rules" ? "Bone rules" : id == "auto" ? "Smart Detection" : "Body parts") + ".");
 }
 
 void ActivateRow(const Row& r, const std::vector<std::string>& visible, bool shift, bool ctrl)
@@ -2511,7 +2511,7 @@ void DrawCommitBar()
     const float by = p.y + (h - ui::ControlH()) * 0.5f;
     ImGui::SetCursorScreenPos(ImVec2(p.x + w - cw, by));
     if (ui::PrimaryButton("Commit##stagedcommit")) CommitStaged();
-    ui::ItemTipText("Write every staged value and place the events they reach, in one undo step");
+    ui::ItemTipText("Write every staged value and place the events they reach");
     ImGui::SetCursorScreenPos(ImVec2(p.x + w - cw - sp - xw, by));
     if (ui::SolidButton("Cancel##stagedcancel")) CancelStaged();
     ui::ItemTipText("Drop every staged value: nothing is written");
@@ -2555,7 +2555,7 @@ void DrawCloseConfirm()
     if (ui::BeginModalCard(id)) {
         const int n = g.staged.Changes();
         ImGui::TextUnformatted((std::to_string(n) + " Switch change" + (n == 1 ? "" : "s") + " not applied").c_str());
-        ui::ToneText("Commit places them in one undo step. Discard drops them.", ui::kMuted, true);
+        ui::ToneText("Commit places them. Discard drops them.", ui::kMuted, true);
         ImGui::Dummy(ImVec2(0.0f, ui::Dp(4.0f)));
         if (ui::PrimaryButton("Commit##closecommit")) {
             CommitStaged();
@@ -2586,10 +2586,9 @@ void DrawFooter()
     ui::FontScope fs(ui::FontRole::Small);
     dl->AddLine(ImVec2(p.x - ui::Dp(8.0f), p.y), ImVec2(p.x + w + ui::Dp(8.0f), p.y), ui::kStroke);
     const float ty = std::floor(p.y + (h - ImGui::GetTextLineHeight()) * 0.5f);
-    const char  right_idle[] = "Each change is one undo step.", right_staged[] = "Switch values wait for Commit.";
-    const char* right = g.staged.Empty() ? right_idle : right_staged;  // 13-66
+    const char  right[] = "Switch values wait for Commit.";  // 13-66: only while some are staged
     const float rw = ImGui::CalcTextSize(right).x;
-    const bool  show_right = w > rw + ui::Dp(220.0f);
+    const bool  show_right = !g.staged.Empty() && w > rw + ui::Dp(220.0f);
     if (show_right) dl->AddText(ImVec2(p.x + w - rw - ui::Dp(4.0f), ty), ui::kMuted, right);
     const float lim = p.x + w - (show_right ? rw + ui::Dp(16.0f) : 0.0f);
     float       x = p.x + ui::Dp(4.0f);

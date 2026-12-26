@@ -2649,7 +2649,7 @@ void SwitchGroupsSectionWidgets()
                                 });
                             }
                         }
-                        ui::ToneText("One undo point per change. A role belongs to one value of the group.", ui::kFaint, true, ui::Dp(200.0f));
+                        ui::ToneText("A role belongs to one value of the group.", ui::kFaint, true, ui::Dp(200.0f));
                         ImGui::EndMenu();
                     }
                 }
@@ -2915,7 +2915,7 @@ void LibraryTreeWidgets()
 // ---- Column 3: several rows selected ------------------------------------------------------------
 
 // 13-7a (audit C6): the title "N rows selected" (15 / 600) and what they are, "Make them default"
-// above the card, then the fixed "Change them all at once · one undo point" card: Type (with
+// above the card, then the fixed "Change them all at once" card: Type (with
 // "mixed" in warn), the "Switch on" select, "Put into".
 void LibraryBatchPanelWidgets()
 {
@@ -2970,7 +2970,6 @@ void LibraryBatchPanelWidgets()
     if (StoreReplaced()) return;
     ui::SectionOpts opts;
     opts.foldable = false;
-    opts.suffix = "\xC2\xB7 one undo point";
     ui::Section sec;
     if (ui::BeginSection(sec, "Change them all at once", opts)) {
         static const char* const kTypes[3] = {"Random", "Blend", "Switch"};

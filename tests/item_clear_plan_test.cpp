@@ -156,7 +156,7 @@ static void TestLinkedCopies()
     CHECK(p.markers.size() == 3 && p.markers[0] && p.markers[1] && p.markers[2]);
     CHECK(ClearConfirmTitle(p.counts.copies) == "Clear this item and its 2 linked copies?");
     CHECK(ClearConfirmText(p.counts) ==
-          "9 events \xC2\xB7 6 rules \xC2\xB7 12 markers \xC2\xB7 4 sounds are removed. One undo step.");
+          "9 events \xC2\xB7 6 rules \xC2\xB7 12 markers \xC2\xB7 4 sounds are removed.");
     CHECK(ClearDoneText(p.counts) == "Cleared: 1 item + 2 copies \xC2\xB7 4 sounds removed");
 }
 
@@ -258,16 +258,16 @@ static void TestTexts()
 {
     ItemClearCounts c;
     c.items = 1;
-    CHECK(ClearConfirmText(c) == "Its settings are removed. One undo step.");
+    CHECK(ClearConfirmText(c) == "Its settings are removed.");
     c.rules = 1;
-    CHECK(ClearConfirmText(c) == "1 rule is removed. One undo step.");
+    CHECK(ClearConfirmText(c) == "1 rule is removed.");
     c.events = 42;
     c.rules = 12;
     c.markers = 84;
     c.sounds = 37;
     c.attached = 3;
     CHECK(ClearConfirmText(c) == "42 events \xC2\xB7 12 rules \xC2\xB7 84 markers \xC2\xB7 37 sounds (3 attached by you) "
-                                 "are removed. One undo step.");
+                                 "are removed.");
     CHECK(ClearConfirmTitle(1) == "Clear this item and its 1 linked copy?");
     ItemClearCounts d;
     d.copies = 1;

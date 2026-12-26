@@ -2664,10 +2664,7 @@ void ReplaceFromSelected(const std::string& lib_uid, const std::string& uid, con
     frames = DetectFrames(m.facts, mode, sp, ready ? &pk : nullptr);
     std::string toast = toast_text.empty() ? std::string("Replaced audio") : toast_text;
     if (n > 1) {
-        const std::string first = " (the first of " + std::to_string(n) + " selected items)";
-        const size_t      tail = toast.rfind(". Ctrl+Z undoes.");
-        if (tail != std::string::npos && tail + 16 == toast.size()) toast.insert(tail, first);
-        else toast += first;
+        toast += " (the first of " + std::to_string(n) + " selected items)";
     }
     const std::string path = m.path;
     const AssetIdentity asset = ItemFileAsset(pick);  // spec missing-sounds-window: remembered, played once the item is gone
@@ -4751,7 +4748,7 @@ void SidesControls(const SoundLibrary& lib, const SoundNode& n, float label_col)
                  std::string("Left / Right swapped: ") + SidePatternLabel(probe.side_pattern) + (hand ? ", the sides set by hand too" : ""));
         return;
     }
-    ui::ItemTipText("Every variation to the other side: the Pattern and the sides set by hand (one undo point)");
+    ui::ItemTipText("Every variation to the other side: the Pattern and the sides set by hand");
     if (c.hand) {
         SameLineIfFits(ui::ButtonWidth("Reset hand sides"));
         if (ui::SolidButton("Reset hand sides##sidereset")) {
@@ -4759,7 +4756,7 @@ void SidesControls(const SoundLibrary& lib, const SoundNode& n, float label_col)
                      std::string("Every variation follows the Pattern again (") + SidePatternLabel(d.side_pattern) + ")");
             return;
         }
-        ui::ItemTip("The %d side%s set by hand follow the Pattern again (one undo point)", c.hand, c.hand > 1 ? "s" : "");
+        ui::ItemTip("The %d side%s set by hand follow the Pattern again", c.hand, c.hand > 1 ? "s" : "");
     }
     if (!d.frames.empty() && (c.left == 0 || c.right == 0))
         ui::ToneText(c.left ? "No Right variation: right events play every variation" : "No Left variation: left events play every variation",
@@ -4866,7 +4863,7 @@ void SoundSettingsCards(const SoundLibrary& lib, const SoundNode& n, const Sound
         ui::EndSection(cs);
         if (StoreReplaced()) return;
     }
-    ui::SubText("Every change is saved at once (Ctrl+Z to undo), with the sound.");
+    ui::SubText("Every change is saved at once, with the sound.");
 }
 
 // The right column of a zoned Sound (the mockup's settingsHTML): the "Settings of" card -- its chips (the Sound, a
@@ -4902,7 +4899,7 @@ void ZoneSettingsColumn(const SoundLibrary& lib, const SoundNode& n, const Sound
         ui::BeginSectionHeaderRight(s);
         if (own > 0) {
             all = ui::SolidButton("\xE2\x86\xBA All##pall");
-            ui::ItemTipText("Every setting same as the Sound again (one undo point)");
+            ui::ItemTipText("Every setting same as the Sound again");
             ImGui::SameLine();
         }
         mute = ListenButton("##pmute", "Mute", false, P.part_mute.count(part) > 0, ImVec2(mw, 0.0f));
@@ -4981,14 +4978,14 @@ void ZoneSettingsColumn(const SoundLibrary& lib, const SoundNode& n, const Sound
             return true;
         }, name + ": every setting same as the Sound again" + PreTailToastExtra(hand, wins));
     }
-    ui::SubText("Every change is saved at once (Ctrl+Z to undo), with the sound.");
+    ui::SubText("Every change is saved at once, with the sound.");
 }
 
 // ---- the header of a zoned Sound's Edit window ----
 
 constexpr const char kZoneHelp[] =
     "Top half of a zone: drag moves it. Bottom half: drag moves the cursor. Shift+drag: a new zone. Alt+drag: a Gap. Right-drag on "
-    "empty space: select the zones it touches (Ctrl adds). Every change is one undo point (Ctrl+Z).";
+    "empty space: select the zones it touches (Ctrl adds).";
 
 // How many Sound Edit options are off their default (the ⚙ badge).
 int ZoneOptionsChanged()
@@ -5170,7 +5167,7 @@ void ZoneOptionsButton(float h)
     if (ui::IconOnlyButton("##zoptsclose", "\xE2\x9C\x95", "Close", ui::ControlH())) ImGui::CloseCurrentPopup();
     SoundEditOptionItems();
     ImGui::Dummy(ImVec2(1.0f, ui::Dp(2.0f)));
-    ui::ToneText("Your preferences, for every project. Not part of the sound: no undo point.", ui::kFaint, true);
+    ui::ToneText("Your preferences, for every project. Not part of the sound.", ui::kFaint, true);
     ui::EndPanelPopup();
 }
 
@@ -6716,7 +6713,7 @@ void DrawSoundEditMenuSection()
     if (ui::BeginSection(sec, "Sound Edit")) {
         SoundEditOptionItems();
         ImGui::Dummy(ImVec2(1.0f, ui::Dp(2.0f)));
-        ui::ToneText("Your preferences, for every project. Not part of the sound: no undo point.", ui::kFaint, true);
+        ui::ToneText("Your preferences, for every project. Not part of the sound.", ui::kFaint, true);
     }
     ui::EndSection(sec);
 }
@@ -6742,7 +6739,7 @@ void UseSelectedItemForSound(const std::string& lib_uid, const std::string& node
         if (!n->name.empty()) name = n->name;
     }
     const std::string gesture = "Use selected item for " + name;
-    ReplaceFromSelected(lib_uid, node_uid, gesture.c_str(), "\"" + name + "\" now plays the selected item. Ctrl+Z undoes.");
+    ReplaceFromSelected(lib_uid, node_uid, gesture.c_str(), "\"" + name + "\" now plays the selected item");
 }
 
 void SettleNodePanelFaders()

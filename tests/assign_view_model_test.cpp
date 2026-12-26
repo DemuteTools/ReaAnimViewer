@@ -308,7 +308,7 @@ static void TestTitleAndLadder()
     CHECK(ScopeLine(false, true, "this item + 2 pool copies", "Hero") ==
           std::string("this item + 2 pool copies \xC2\xB7 character Hero"));
     const ChangeText c = LastChange("Set rule library", "Hero_Run_01", "Library = FS Hero", 2);
-    CHECK(c.bold == "RAV: Set rule library" && c.rest == std::string(" \xC2\xB7 Hero_Run_01 \xC2\xB7 Library = FS Hero \xC2\xB7 2 targets"));
+    CHECK(c.bold == "Set rule library" && c.rest == std::string(" \xC2\xB7 Hero_Run_01 \xC2\xB7 Library = FS Hero \xC2\xB7 2 targets"));
     CHECK(LastChange("x", "w", "v", 1).rest.find("1 target") != std::string::npos);
 }
 
@@ -713,7 +713,7 @@ static void TestStaging()
     CHECK(s.Stage(Ent(StageScope::Item, "G2", "b0", "feet", "feet_Boots"), "") && s.Items() == 2 && s.Targets() == 3);
     const StagedBar bar = StagedBarText(s.Changes(), s.Targets(), s.Items());
     CHECK(bar.bold == "3 Switch changes" && bar.rest == "on 3 targets \xC2\xB7 2 items, not placed yet" &&
-          bar.sub == " \xC2\xB7 Commit places them in one undo step");
+          bar.sub == " \xC2\xB7 Commit places them");
     const StagedBar one = StagedBarText(1, 1, 1);
     CHECK(one.bold == "1 Switch change" && one.rest == "on 1 target, not placed yet");
     CHECK(CommitChangeText("Hero_Run_01", 3, 2).rest == " \xC2\xB7 Hero_Run_01 \xC2\xB7 3 changes on 2 targets");
@@ -982,7 +982,7 @@ static void TestPruneAndPlan()
     CHECK(ord.Entries().size() == 2 && ord.Entries()[1].key == "legs" && ord.Entries()[1].value == "feet_Shoes");
     // Gap 6: the footer's prefix and bold.
     const ChangeText ct = CommitChangeText("x", 1, 1);
-    CHECK(ct.prefix == "Undo point " && ct.bold == "RAV: Set sound values" && ct.rest == " \xC2\xB7 x \xC2\xB7 1 change on 1 target");
+    CHECK(ct.prefix == "Last change: " && ct.bold == "Set sound values" && ct.rest == " \xC2\xB7 x \xC2\xB7 1 change on 1 target");
 }
 
 int main()

@@ -2370,7 +2370,7 @@ bool PaintBusyCard(const BusyFrame& f)
                 const float pad_x = ui::Dp(16.0f), pad_y = ui::Dp(14.0f), gap = ui::Dp(8.0f), bar_h = ui::Dp(8.0f);
                 const float card_w = std::min(ui::Dp(360.0f), std::max(ui::Dp(120.0f), W - ui::Dp(32.0f)));
                 const float text_w = std::max(1.0f, card_w - 2.0f * pad_x);
-                const char* kNote = "REAPER resumes when it is done. One undo point.";
+                const char* kNote = "REAPER resumes when it is done.";
                 const std::string status = BusyText(f);
                 const float title_h = font->CalcTextSizeA(fs, FLT_MAX, text_w, f.title.c_str()).y;
                 const float status_h = font->CalcTextSizeA(fs, FLT_MAX, text_w, status.c_str()).y;

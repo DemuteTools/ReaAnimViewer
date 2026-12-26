@@ -1112,8 +1112,8 @@ std::string PlayedByText(const std::vector<PlayedByGroup>& groups)
 ChangeText LastChange(const std::string& undo_name, const std::string& where, const std::string& what, int targets)
 {
     ChangeText c;
-    c.prefix = "Undo point ";
-    c.bold = "RAV: " + undo_name;
+    c.prefix = "Last change: ";
+    c.bold = undo_name;
     c.rest = std::string(kDot) + where + kDot + what + kDot + std::to_string(targets) + (targets == 1 ? " target" : " targets");
     return c;
 }
@@ -1426,15 +1426,15 @@ StagedBar StagedBarText(int changes, int targets, int items)
     b.rest = "on " + std::to_string(targets) + " target" + (targets == 1 ? "" : "s");
     if (items > 1) b.rest += std::string(kDot) + std::to_string(items) + " items";
     b.rest += ", not placed yet";
-    b.sub = std::string(kDot) + "Commit places them in one undo step";
+    b.sub = std::string(kDot) + "Commit places them";
     return b;
 }
 
 ChangeText CommitChangeText(const std::string& where, int changes, int targets)
 {
     ChangeText c;
-    c.prefix = "Undo point ";
-    c.bold = "RAV: Set sound values";
+    c.prefix = "Last change: ";
+    c.bold = "Set sound values";
     c.rest = std::string(kDot) + where + kDot + std::to_string(changes) + (changes == 1 ? " change" : " changes") + " on " +
              std::to_string(targets) + (targets == 1 ? " target" : " targets");
     return c;

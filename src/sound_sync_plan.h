@@ -213,7 +213,7 @@ struct SyncCounts {
     int adjusted = 0, redrawn = 0, kept = 0, overwritten = 0, skipped = 0;
     int repopulated = 0;  // 13-35b: items placed again by Populate
 };
-// "One undo point “RAV: Sync placed sounds”: 26 adjusted, 3 redrawn, 1 hand edit kept, 2 overwritten".
+// "26 adjusted, 3 redrawn, 1 hand edit kept, 2 overwritten".
 std::string SyncToastText(const SyncCounts& c, bool remembered);
 // "26 placed sounds" ("1 placed sound").
 std::string SyncPlural(int n, const char* word);

@@ -1004,7 +1004,7 @@ void ApplyLocateResult()
         const int others = changed + relinked + by_name - 1;
         msg = "\"" + g_job.self_name + "\" now plays " + g_job.self_file + ". The other missing sounds were looked for in its folder";
         if (others > 0) msg += " (" + std::to_string(others) + " found" + (by_name > 0 ? ", " + std::to_string(by_name) + " by name: check them" : std::string()) + ")";
-        msg += AmbiguousText(ambiguous) + ". Ctrl+Z undoes.";
+        msg += AmbiguousText(ambiguous);
     } else {
         msg = relinked > 0 ? RelinkToastText(g_job.relink_old.name, g_job.relink_now.name, changed, g_job.missing, ambiguous)
                            : LocateToastText(changed, g_job.missing, ambiguous);

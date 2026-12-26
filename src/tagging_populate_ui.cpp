@@ -532,7 +532,7 @@ void DrawPopulateRow(const TaggingSoundContext& ctx, float attach_w)
     ui::ItemTipText(sel.empty() ? "Select animation items"
                          : "Places each event's sound on the selected items and their linked copies.\n"
                            "For the placed sounds you edited in REAPER, RAV asks; the ones you deleted by hand stay\n"
-                           "deleted (Restore, on the line below, places them again). One undo point.");
+                           "deleted (Restore, on the line below, places them again).");
     ImGui::SameLine();
     if (none) ImGui::BeginDisabled();
     if (ui::SolidButton("Reshuffle##ravreshuffle", ImVec2(reshuffle_w, 0.0f)))
@@ -545,7 +545,7 @@ void DrawPopulateRow(const TaggingSoundContext& ctx, float attach_w)
     if (none) ImGui::EndDisabled();
     ui::ItemTipText(sel.empty() ? "Select animation items"
                          : "New random picks for the placed sounds, at their places. Hand picks and the sounds you\n"
-                           "deleted stay; for the ones you edited in REAPER, RAV asks. One undo point.");
+                           "deleted stay; for the ones you edited in REAPER, RAV asks.");
     // Story 10-10f: Repopulate (moved from Options > Sounds), the same action, confirmed in a bubble over it.
     ImGui::SameLine();
     const bool no_repop = none || g_count.repop_items == 0;
@@ -554,7 +554,7 @@ void DrawPopulateRow(const TaggingSoundContext& ctx, float attach_w)
     if (no_repop) ImGui::EndDisabled();
     ui::ItemTipText(none || g_count.repop_items > 0
                         ? "Starts over: removes the populated sounds (even the ones you moved), forgets the ones you\n"
-                          "deleted by hand, places and draws again. Attached and spread sounds stay. One undo point."
+                          "deleted by hand, places and draws again. Attached and spread sounds stay."
                         : "Select animation items that have sounds");
     const ImVec2 anchor(ImGui::GetItemRectMax().x, ImGui::GetItemRectMin().y);
     if (ui::BeginConfirmBubble("##ravrepopconfirm", anchor, ui::Dp(290.0f))) {
@@ -562,7 +562,7 @@ void DrawPopulateRow(const TaggingSoundContext& ctx, float attach_w)
         ImGui::PushTextWrapPos(0.0f);
         ImGui::Text("Remove %d placed sound%s and populate again?", placed, placed == 1 ? "" : "s");
         ImGui::PopTextWrapPos();
-        ui::ToneText("Attached and spread sounds stay. 1 undo point.", ui::kMuted, /*wrap=*/true);
+        ui::ToneText("Attached and spread sounds stay.", ui::kMuted, /*wrap=*/true);
         const float bw = ui::ButtonWidth("Repopulate##ravrepopyes") + ui::ButtonWidth("Cancel##ravrepopno") + sp;
         ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetContentRegionMax().x - bw));
         if (ui::ConfirmButton("Repopulate##ravrepopyes")) {
@@ -612,7 +612,7 @@ void SoundStatusSegments(const TaggingSoundContext& ctx, std::vector<FooterSegme
         r.click = [restore_items]() { QueuePopulate(restore_items, true); };  // 13-19: checked when it runs
         r.tip = std::to_string(n_restore) + (n_restore == 1 ? " event has" : " events have") +
                 " a sound you deleted by hand: Populate skips it.\n"
-                "Restore places those sounds again on these items. One undo point.";
+                "Restore places those sounds again on these items.";
         out->push_back(r);
     }
 }
@@ -670,7 +670,7 @@ void DrawSoundReportPopup()
                         ImGui::SameLine();
                         if (ui::LinkButton("Locate...")) RequestUserLibraryLocate(lib.uid, n->uid, true);
                         ui::ItemTipText("Pick this file where it is now. RAV also looks in its folder for\n"
-                                        "the other missing sounds (one undo step).");
+                                        "the other missing sounds.");
                     }
                     break;
                 }

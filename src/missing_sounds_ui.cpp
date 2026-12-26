@@ -198,7 +198,7 @@ void DrawSearch(int left)
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ui::ShowTip(left == 0 ? "No missing sound in any library"
                               : "Pick the folder that holds the sounds (for example your sound library): RAV searches it "
-                                "and its subfolders for every missing sound of every library (one undo step)");
+                                "and its subfolders for every missing sound of every library");
     const std::string& last = MissingLastSearchedFolder();
     const std::string  hint = last.empty() ? std::string("RAV searches it and its subfolders for every missing sound")
                                            : "Last searched: " + last;

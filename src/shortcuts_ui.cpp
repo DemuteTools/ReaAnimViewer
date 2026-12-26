@@ -1020,7 +1020,7 @@ void Detail(const RowRef& r)
             dflt = def.def.vk ? ShortcutBindingLabel(def.def) : std::string("none");
         Kv("Default", dflt);
         if (id == kShortcutEditSolo || id == kShortcutEditMute || id == kShortcutEditExclSolo) Kv("Saved", "no (listening only)");
-        if (ShortcutTakesWheel(id)) Kv("Takes", "keys and the wheel (over the Edit waveform); notches in a row = one undo");  // 13-74
+        if (ShortcutTakesWheel(id)) Kv("Takes", "keys and the wheel (over the Edit waveform)");  // 13-74
         // Conflicts (facts).
         for (const Cap& c : caps)
             if (!c.tip.empty()) warns.push_back(c.tip);

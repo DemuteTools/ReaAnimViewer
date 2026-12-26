@@ -312,7 +312,7 @@ std::string PlayedByText(const std::vector<PlayedByGroup>& groups);
 // ---- Last change line -----------------------------------------------------------------------------------
 
 struct ChangeText {
-    std::string prefix;  // "Undo point "
+    std::string prefix;  // "Last change: "
     std::string bold;    // "RAV: Set rule library"
     std::string rest;    // " \xC2\xB7 Hero_Run_01 \xC2\xB7 Library = FS Hero \xC2\xB7 2 targets"
 };
@@ -429,12 +429,12 @@ CommitPlan PlanCommit(const std::vector<StagedEntry>& entries, const std::functi
 // The words after a Commit that left edits out: "2 not applied: their item or rule is gone".
 std::string SkippedText(int skipped);
 
-// The Commit / Cancel bar: bold "3 Switch changes", rest "on 2 targets, not placed yet", sub "Commit places them in one undo step".
+// The Commit / Cancel bar: bold "3 Switch changes", rest "on 2 targets, not placed yet", sub "Commit places them".
 struct StagedBar {
     std::string bold, rest, sub;
 };
 StagedBar StagedBarText(int changes, int targets, int items);
-// The footer after a Commit: "Undo point RAV: Set sound values . <item> . 3 changes on 2 targets".
+// The footer after a Commit: "Last change: Set sound values . <item> . 3 changes on 2 targets".
 ChangeText CommitChangeText(const std::string& where, int changes, int targets);
 // The line a staged chip's tooltip adds above its 13-65 sentence.
 const char* StagedTip();

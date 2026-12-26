@@ -2017,7 +2017,7 @@ std::string SearchToastText(int found, int by_name, const std::string& folder, i
     std::string t = "Found " + std::to_string(found) + " in " + folder;
     if (by_name > 0) t += " (" + std::to_string(by_name) + " by name: check them)";
     if (still_missing > 0) t += ", " + std::to_string(still_missing) + " still missing";
-    return t + AmbiguousText(ambiguous) + ". Ctrl+Z undoes.";
+    return t + AmbiguousText(ambiguous);
 }
 
 }  // namespace rav

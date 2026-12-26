@@ -298,7 +298,7 @@ std::string FixedStatus(const std::string& plays, bool by_name);
 bool StemMatches(const std::string& path, const std::string& name);
 // The first of `paths` (path order, ignoring ASCII case) whose stem is `name`; "" = none.
 std::string FirstByStem(const std::vector<std::string>& paths, const std::string& name);
-// Search a folder's toast: "Found N in <folder> (k by name: check them), M still missing. Ctrl+Z undoes."
+// Search a folder's toast: "Found N in <folder> (k by name: check them), M still missing"
 // (each part only when it applies; nothing found: "Nothing found in <folder>, M still missing"). `ambiguous` (the sounds
 // with several equally good candidates, never relinked): ", K with several candidates: Locate them one by one".
 std::string SearchToastText(int found, int by_name, const std::string& folder, int still_missing, int ambiguous = 0);

@@ -337,7 +337,7 @@ static void TestReshaped()
         SyncCounts n;
         n.adjusted = 1;
         n.repopulated = 2;
-        CHECK(SyncToastText(n, false) == "One undo point \xE2\x80\x9CRAV: Sync placed sounds\xE2\x80\x9D: 1 adjusted, 2 items placed again");
+        CHECK(SyncToastText(n, false) == "1 adjusted, 2 items placed again");
     }
     // Populate after: the kept sound takes the path and structure now (the mark clears), its settings as placed (a
     // setting changed stays behind).
@@ -594,7 +594,7 @@ int main()
         n.kept = 1;
         n.overwritten = 2;
         CHECK(SyncToastText(n, false) ==
-              "One undo point \xE2\x80\x9CRAV: Sync placed sounds\xE2\x80\x9D: 26 adjusted, 3 redrawn, 1 hand edit kept, 2 overwritten");
+              "26 adjusted, 3 redrawn, 1 hand edit kept, 2 overwritten");
         CHECK(SyncToastText(SyncCounts{}, true).find("0 adjusted \xC2\xB7 remembered") != std::string::npos);
         CHECK(SyncDbText(-4.0) == "\xE2\x88\x92" "4 dB" && SyncDbText(2.5) == "+2.5 dB" && SyncDbText(0.0) == "0 dB");
         // A Populated tag only (an Attached sound is the user's).

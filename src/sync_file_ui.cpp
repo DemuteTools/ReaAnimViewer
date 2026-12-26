@@ -1147,7 +1147,6 @@ void DrawFooter(const SyncDiff* d, float h)
         }, SigOf(*dd));
     });
     if (!can) ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ui::ShowTip("One undo point for everything ticked");
     ImGui::SetCursorScreenPos(ImVec2(p.x + w - aw - ui::Dp(6.0f) - cw, by));
     if (ui::SolidButton("Close", ImVec2(cw, ui::LargeH()))) g.open = false;
     // the summary: two wrapped lines in the room left of the buttons (the tooltip has all of it), "N to pick" on its own

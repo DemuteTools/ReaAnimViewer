@@ -423,12 +423,16 @@ void Drift(std::vector<BoneTrack>& t, const Vec3d& d, double dur)
         }
 }
 
+const std::vector<double> kLeft = {0.4, 1.4, 2.4, 3.4}, kRight = {0.9, 1.9, 2.9, 3.9};
+const FootFn              walk_l = WalkFoot(-0.6, -0.1), walk_r = WalkFoot(-0.1, 0.1);
+constexpr double kLeg = 0.87;  // the rig's leg (m): hand speeds below in leg/s x kLeg
+
 }  // namespace
 
-int main()
+// One function per topic: MSVC gives every local of a function its own stack slot, and all of them in
+// one main() overflowed the 1 MB stack of a Windows program.
+void TestStepsAndGround()
 {
-    const std::vector<double> kLeft = {0.4, 1.4, 2.4, 3.4}, kRight = {0.9, 1.9, 2.9, 3.9};
-    const FootFn              walk_l = WalkFoot(-0.6, -0.1), walk_r = WalkFoot(-0.1, 0.1);
     {
         // The walk itself: body scale, ground frame, one step per contact start per part, the
         // combined step and the lift-offs; no scuff.
@@ -847,6 +851,10 @@ int main()
             CHECK(world(AnalyseMotion(Rig(circling(-0.1, 0.0), circling(0.1, kPi), Options{}))));
         }
     }
+}
+
+void TestFootEvents()
+{
     {
         // Raised support: the left foot steps up onto a 0.4 m block at t = 0.9 (a swing of 0.4 s
         // with a 10 cm lift). Found, and the contact's support is the block.
@@ -1359,9 +1367,11 @@ int main()
               !IsPhysicsMarkerName(nullptr));
         CHECK(PhysicsEventLines({e}, "  ") == "     1.000 s  PHY R pivot neither 87deg 210ms  (to 1.210 s)\n");
     }
+}
 
+void TestHands()
+{
     // ---- Hands (story 10-8c) -------------------------------------------------------------------
-    static constexpr double kLeg = 0.87;  // the rig's leg (m): hand speeds below in leg/s x kLeg (static: MSVC C3493 in the lambdas)
     {
         // Grab: the right hand moves at 1.5 leg/s, lands at 1.0 s and rests 500 ms: one Grab at
         // 1.0, one Release at the end of its rest (1.5). The left hand hangs still: nothing.
@@ -1594,7 +1604,10 @@ int main()
         e.strength = 0.92;
         CHECK(PhysicsMarkerName(e) == "PHY R release 0.9" && IsPhysicsMarkerName(PhysicsMarkerName(e).c_str()));
     }
+}
 
+void TestHandPivots()
+{
     // ---- Hand pivots (story 10-8e) --------------------------------------------------------------
     {
         // Planted turn: the right hand lands with a grab (1.5 leg/s) at 1.0 s, rests 0.6 s, and its
@@ -1785,7 +1798,10 @@ int main()
         CHECK(PhysicsParams{}.hand_pivot_rate_dps == PhysicsParams{}.pivot_rate_dps &&
               PhysicsParams{}.hand_pivot_min_deg == PhysicsParams{}.pivot_min_deg && PhysicsParams{}.hand_pivot_after_grab);
     }
+}
 
+void TestClipEnd()
+{
     // ---- Arrival at the clip end (story 10-8j) ----------------------------------------------
     {
         // The right hand comes to rest 30 ms before the end (7 samples: too few to pay the switch
@@ -1839,7 +1855,10 @@ int main()
         CHECK(StepsNear(Of(ev, PhysicsKind::LiftOff, 'L'), {0.57, 1.57}, 0.03));
         CHECK(Of(ev, PhysicsKind::Slide).empty() && Of(ev, PhysicsKind::Pivot).empty());
     }
+}
 
+void TestLooping()
+{
     // ---- Looping clips (story 10-8i) ---------------------------------------------------------
     {
         PhysicsParams loop;
@@ -1970,7 +1989,10 @@ int main()
         if (!Of(ev, PhysicsKind::Grab).empty()) CHECK(Of(ev, PhysicsKind::Grab)[0].time_s == 0.0);
         CHECK(StepsNear(Of(ev, PhysicsKind::Release), {0.25}, 1e-9));
     }
+}
 
+void TestJumps()
+{
     // Story 10-9a: jumps. Both feet leave together at 1.0 s and fly a 0.5 s ballistic arc (31 cm):
     // one Jump at the take-off, one Land at the landing, the hips' vertical speed as strength (2.8
     // leg/s at take-off before the smoothing). Story 10-9a-3: the feet tie, so the first foot (L)
@@ -2263,7 +2285,10 @@ int main()
         soft.jump_fall_g = 1.2;
         CHECK(JumpFreeFallEvents(a, soft).empty());
     }
+}
 
+void TestPushOffJumps()
+{
     // Story 10-9a-2: push-off jumps, on an analysis set by hand (standing feet, then the hips'
     // acceleration and the feet's contacts written in): a push of `push_g` peaking at 0.9 s, both
     // feet off over [1.0 s, 1.0 s + off_s).
@@ -2425,7 +2450,10 @@ int main()
         if (hl.size() == 1 && ho.size() == 1)
             CHECK(hl[0].part == ho[0].part && std::fabs(hl[0].time_s - ho[0].time_s - dp.lift_offset_s) < 1e-9);
     }
+}
 
+void TestBodyContacts()
+{
     // ---- Body contacts (story 10-9b) -------------------------------------------------------------
     {
         // Both feet planted; the knees, hips, chest and elbows given per test (a 0.87 m leg, the
@@ -2632,7 +2660,19 @@ int main()
             CHECK(!a.body.has_floor && BodyContactEvents(a, dp).empty());
         }
     }
+}
 
+int main()
+{
+    TestStepsAndGround();
+    TestFootEvents();
+    TestHands();
+    TestHandPivots();
+    TestClipEnd();
+    TestLooping();
+    TestJumps();
+    TestPushOffJumps();
+    TestBodyContacts();
     if (g_fails == 0) std::printf("motion_physics: all tests passed\n");
     return g_fails == 0 ? 0 : 1;
 }

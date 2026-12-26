@@ -73,12 +73,10 @@ bool ParseFootstepModel(const std::string& bytes, FootstepModel* out)
     return true;
 }
 
-double FootstepForce(double strength, bool land)
+double FootstepForce(double intensity)
 {
-    if (!std::isfinite(strength) || strength <= 0.0) return 0.5;
-    const double s = strength * (land ? 2.0 : 1.0);
-    const double f = kFootstepMinForce + (kFootstepMaxForce - kFootstepMinForce) * std::log(s / 0.5) / std::log(10.0 / 0.5);
-    return std::min(kFootstepMaxForce, std::max(kFootstepMinForce, f));
+    if (!std::isfinite(intensity)) intensity = 50.0;
+    return kFootstepMinForce + (kFootstepMaxForce - kFootstepMinForce) * std::min(100.0, std::max(0.0, intensity)) / 100.0;
 }
 
 std::vector<float> FootstepNoise(uint64_t seed)

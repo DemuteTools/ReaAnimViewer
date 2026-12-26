@@ -27,6 +27,7 @@
 #include "library_view_ui.h"
 #include "picked_gestures.h"
 #include "reaper_api.h"
+#include "level_curve.h"  // IntensityCuts
 #include "item_rules.h"  // RulesResourceRoot, GetCustomRoles (13-23 role maps)
 #include "sound_populate.h"  // ResetStaleRules
 #include "sound_assign.h"
@@ -1813,6 +1814,8 @@ void StartLibraryRename(const SoundLibrary& lib)
 
 void PickLibrary(const std::string& uid)
 {
+    g.sg_gid.clear();  // column 3 shows the library again
+    g.sg_vid.clear();
     if (g.lib == uid) return;
     g.lib = uid;
     g.sel.clear();
@@ -2355,6 +2358,14 @@ void SwitchGroupsSectionWidgets()
                     dl->AddText(ImVec2(rx, std::floor(cy - ImGui::GetTextLineHeight() * 0.5f)), ui::kFaint, cnt.c_str());
                     rx -= gap;
                 }
+                if (gr.by_intensity) {
+                    const float tw = ui::SmallTagWidth("Intensity");
+                    if (rx - tw > nx + ui::Dp(16.0f)) {
+                        rx -= tw;
+                        ui::DrawSmallTag(dl, ImVec2(rx, std::floor(cy - ui::SmallTagHeight() * 0.5f)), "Intensity");
+                        rx -= gap;
+                    }
+                }
                 ui::FontScope f(ui::FontTitle());
                 ui::EllipsisTextTip(dl, ImVec2(nx, std::floor(cy - ImGui::GetTextLineHeight() * 0.5f)), rx, ui::kText, GroupDisplayName(gr));
                 ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + rh));
@@ -2371,7 +2382,9 @@ void SwitchGroupsSectionWidgets()
                 // Values listed A to Z (case-insensitive); the group's stored order is unchanged.
                 std::vector<const SwitchValue*> sorted;
                 for (const SwitchValue& sv : gr.values) sorted.push_back(&sv);
-                std::stable_sort(sorted.begin(), sorted.end(), [](const SwitchValue* a, const SwitchValue* b) {
+                // A group that follows Intensity: its own order, the softest first.
+                const std::vector<double> cuts = gr.by_intensity ? IntensityCuts(gr) : std::vector<double>();
+                if (!gr.by_intensity) std::stable_sort(sorted.begin(), sorted.end(), [](const SwitchValue* a, const SwitchValue* b) {
                     return std::lexicographical_compare(a->name.begin(), a->name.end(), b->name.begin(), b->name.end(),
                                                         [](char x, char y) {
                                                             return std::tolower(static_cast<unsigned char>(x)) <
@@ -2443,6 +2456,16 @@ void SwitchGroupsSectionWidgets()
                                                          : "No default set: the first value plays for every Switch on this group that "
                                                            "has no default of its own. Right-click a value to make it the default");
                                 rx -= gap;
+                            }
+                        }
+                        if (gr.by_intensity) {  // the Intensity it plays from and to
+                            const size_t k = static_cast<size_t>(&v - gr.values.data());
+                            char         t[32];
+                            std::snprintf(t, sizeof t, "%.0f - %.0f", k ? cuts[k - 1] : 0.0, k < cuts.size() ? cuts[k] : 100.0);
+                            const float tw = ImGui::CalcTextSize(t).x;
+                            if (rx - tw > vnx + ui::Dp(16.0f)) {
+                                dl->AddText(ImVec2(rx - tw, std::floor(vcy - ImGui::GetTextLineHeight() * 0.5f)), ui::kMuted, t);
+                                rx -= tw + gap;
                             }
                         }
                         if (!v.roles.empty()) {
@@ -3043,9 +3066,13 @@ const std::string& SelectedLibraryUid()
 
 const std::vector<LibraryRow>& SelectedLibraryRows() { return g.sel; }
 
+std::string SelectedGroupUid() { return g.sg_vid.empty() ? g.sg_gid : std::string(); }
+
 void SelectLibraryRow(const std::string& lib_uid, const LibraryRow& row)
 {
     if (g.lib != lib_uid) g.has_anchor = false;
+    g.sg_gid.clear();
+    g.sg_vid.clear();
     g.lib = lib_uid;
     g.search[0] = '\0';  // 13-21: a search would prune the row picked here
     g.scroll_to = row;

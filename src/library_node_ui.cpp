@@ -39,6 +39,7 @@
 #include "library_tree_edit.h"
 #include "normalize_presets.h"
 #include "library_icons.h"
+#include "library_intensity_ui.h"  // a volume that follows Intensity, a Switch Group's panel
 #include "library_tree_ui.h"
 #include "library_user_ui.h"  // 13-50: DrawLocateButtons (a missing File Sound)
 #include "library_view_ui.h"
@@ -5677,6 +5678,7 @@ void DrawTypeRows(const SoundStore& store, const SoundLibrary& lib, const SoundN
     hint.push_back({value_name(def), ui::kText});
     hint.push_back({".", ui::kMuted});
     RichText(hint);
+    if (g->by_intensity) ui::SubText("Its value follows each event's Intensity (click the group in Switch Groups to see how).");
     bool def_has_sound = false;
     for (const SwitchCase& c : n.cases) def_has_sound = def_has_sound || (c.value_uid == def && !c.child_uid.empty());
     if (!def.empty() && !def_has_sound)
@@ -5688,12 +5690,19 @@ void DrawTypeRows(const SoundStore& store, const SoundLibrary& lib, const SoundN
 void DrawVolume(const SoundLibrary& lib, const SoundNode& n)
 {
     ui::LabelRow("Volume", ui::Dp(120.0f));
-    double v = 0.0;
-    if (VolumeControl("##vol", lib.uid, n.uid, n.volume_db, &v, 1e9f))
+    double      v = 0.0;
+    const float gap = ImGui::GetStyle().ItemSpacing.x, bw = IntensityButtonWidth();
+    const float fader = ImGui::GetContentRegionAvail().x - ui::NumberFieldWidth(ui::Dp(56.0f), "dB") - bw - 3.0f * gap;
+    const bool  beside = fader >= ui::Dp(60.0f);
+    if (VolumeControl("##vol", lib.uid, n.uid, n.volume_db, &v, beside ? fader : 1e9f))
         EditNode("Volume", lib.uid, n.uid, [v](SoundNode& x) {
             x.volume_db = v;
             return true;
         });
+    if (beside) ImGui::SameLine();
+    else ui::LabelRow("", bw);
+    DrawIntensityButton(lib, n);
+    DrawIntensityCurve(lib, n);
 }
 
 // The Mix label of a child: under a Switch, the value(s) it plays for, then its own name.
@@ -5817,6 +5826,7 @@ void BlendLayerRoles(const SoundLibrary& lib, const SoundNode& k, float w)
     const bool       uses_roles = parent && BlendUsesRoles(lib, *parent);
     std::string joined;
     for (const std::string& r : k.layer_roles) joined += (joined.empty() ? "" : ", ") + RoleKeyLabel(r);
+    if (k.layer_span) joined = "Start to Stop";
     ImDrawList*  dl = ImGui::GetWindowDrawList();
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
     const float  right = p0.x + w;
@@ -5838,9 +5848,13 @@ void BlendLayerRoles(const SoundLibrary& lib, const SoundNode& k, float w)
             if (std::find(keys.begin(), keys.end(), r) == keys.end() && std::find(custom.begin(), custom.end(), r) == custom.end())
                 keys.push_back(r);
         std::string toggle;
-        bool        koff = false;
+        bool        koff = false, span = false;
         ImGui::PushItemFlag(ImGuiItemFlags_AutoClosePopups, false);
         ui::MenuCaption("Plays on");
+        if (ui::MenuEntry("Start to Stop", nullptr, k.layer_span)) span = true;
+        ui::ItemTipText("Lasts as long as the movement: the sound loops from the event's Start to its Stop, and its volume follows "
+                        "the movement when Built-in Parameter is on. Set the type to Marker at: Start & Stop in Tagging");
+        ui::MenuSeparator();
         auto rows = [&](const std::vector<std::string>& list) {
             for (const std::string& key : list) {
                 const bool on = std::find(k.layer_roles.begin(), k.layer_roles.end(), key) != k.layer_roles.end();
@@ -5860,7 +5874,14 @@ void BlendLayerRoles(const SoundLibrary& lib, const SoundNode& k, float w)
         else ui::ItemTipText("On an event with a role this layer keeps its offset (off: offset 0)");
         ImGui::PopItemFlag();
         ui::EndChipCombo();
-        if (!toggle.empty()) {
+        if (span) {
+            const bool on = !k.layer_span;
+            EditNode("Layer from Start to Stop", lib.uid, k.uid, [on](SoundNode& x) {
+                if (x.layer_span == on) return false;
+                x.layer_span = on;
+                return true;
+            }, on ? "The layer lasts from Start to Stop" : "The layer plays once per event");
+        } else if (!toggle.empty()) {
             std::vector<std::string> roles = k.layer_roles;
             const auto               it = std::find(roles.begin(), roles.end(), toggle);
             if (it != roles.end()) roles.erase(it);
@@ -5889,7 +5910,10 @@ void BlendLayerRoles(const SoundLibrary& lib, const SoundNode& k, float w)
         }
     }
     if (open) return;
-    if (k.layer_roles.empty() && !uses_roles)
+    if (k.layer_span)
+        ui::ItemTipText("Lasts from the event's Start to its Stop (Marker at: Start & Stop, in Tagging); an event without a Stop plays "
+                        "it once");
+    else if (k.layer_roles.empty() && !uses_roles)
         ui::ItemTipText("No layer of this Blend has a role: every layer plays on every event, offsets kept. Give layers "
                         "a role to split it by event");
     else if (k.layer_roles.empty()) ui::ItemTipText("Combined only: silent on separate events (heel, toe...) until given a role");
@@ -6070,20 +6094,23 @@ void DrawBlendView(const SoundStore& store, const SoundLibrary& lib, const Sound
         if (bv0 <= 1e-9) dl->AddLine(ImVec2(std::floor(X(0.0)) + 0.5f, ty), ImVec2(std::floor(X(0.0)) + 0.5f, ty + th), ui::kStrokeStrong);
         // The bar.
         const LengthRange r = NodeLengthRange(store, lib, kid);
-        const double      off = P.off_uid == kid ? P.off_live : k->offset_ms;
+        const bool        span = k->layer_span;  // it lasts as long as the movement: the whole lane, no offset
+        const double      off = span ? 0.0 : P.off_uid == kid ? P.off_live : k->offset_ms;
         // 13-45: the bar within the view window (a bar outside it is not drawn, nor dragged).
         const float       bx0 = X(off);
-        const float       bx1 = bx0 + std::max(ui::Dp(3.0f), static_cast<float>(r.max_s * 1000.0 / bspan) * lane_w);
+        const float       bx1 = span ? lane_x0 + lane_w : bx0 + std::max(ui::Dp(3.0f), static_cast<float>(r.max_s * 1000.0 / bspan) * lane_w);
         // (One being dragged stays, at the lane's edge if needs be: its drag must not lose its button.)
         const float       vx0 = std::min(std::max(bx0, lane_x0), lane_x0 + lane_w - 3.0f), vx1 = std::min(bx1, lane_x0 + lane_w);
         const bool        bar_seen = vx1 - vx0 >= 1.0f || P.off_uid == kid;
         const ImVec2      ba(vx0, ty + 3.0f), bb(std::max(vx0 + 3.0f, vx1), ty + th - 3.0f);
         if (bar_seen) {
             dl->AddRectFilled(ba, bb, ui::kAccent, 3.0f);
-            if (r.varies()) {
+            if (r.varies() && !span) {
                 const float bmin = X(off + r.min_s * 1000.0);
                 if (bmin < bb.x) Hatch(dl, ImVec2(std::max(ba.x, bmin), ba.y), bb, ui::kHatchLight);
             }
+        }
+        if (bar_seen && !span) {
             ImGui::SetCursorScreenPos(ImVec2(vx0, ty));
             ImGui::InvisibleButton("##bar", ImVec2(std::max(ui::Dp(6.0f), bb.x - vx0), th));
             const bool bar_hot = ImGui::IsItemHovered() || ImGui::IsItemActive();
@@ -6133,6 +6160,7 @@ void DrawBlendView(const SoundStore& store, const SoundLibrary& lib, const Sound
         const float fy = stacked ? y + line_h + ui::Dp(2.0f) : y + std::floor((line_h - fh) * 0.5f);
         ImGui::SetCursorScreenPos(ImVec2(stacked ? lane_x0 : x1 - fields_w, fy));
         double ms = off;
+        ImGui::BeginDisabled(span);
         switch (ui::DragNumber("##ms", &ms, 1.0, 0, "ms", ms_w)) {
         case ui::DragNumberEvent::Live:
             P.off_uid = kid;
@@ -6153,7 +6181,8 @@ void DrawBlendView(const SoundStore& store, const SoundLibrary& lib, const Sound
             break;
         default: break;
         }
-        if (!k->layer_roles.empty() && !k->layer_keep_offset)  // 13-31 (a)
+        ImGui::EndDisabled();
+        if (!k->layer_roles.empty() && !k->layer_keep_offset && !span)  // 13-31 (a)
             ui::ItemTipText("Offset \xC2\xB7 applies on combined events only (0 on events with a role)");
         if (StoreReplaced()) {
             ImGui::PopID();
@@ -6676,7 +6705,8 @@ void DrawNodePanel()
     // for a click).
     if (P.wave_press_id != 0 && !ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ImGui::IsMouseReleased(ImGuiMouseButton_Left))
         P.wave_press_id = 0;
-    NodePanelWidgets();
+    if (!DrawSwitchGroupPanel()) NodePanelWidgets();
+    RunIntensityGestures();
     g_picks.Run();  // the gestures picked above, the panel and the Edit overlay drawn
 }
 

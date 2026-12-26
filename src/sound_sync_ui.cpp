@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
@@ -52,6 +53,8 @@ struct Dialog {
     std::vector<HandRow>     hand;
     bool                     dna = false;
     bool                     close = false;
+    std::string                            verb;  // not a Sync: what runs with the choice (AskHandEdits)
+    std::function<void(const HandChoice&)> go;
 };
 Dialog g;
 
@@ -59,6 +62,8 @@ Dialog g;
 struct Pending {
     bool              set = false;
     SyncPlacedRequest rq;
+    std::function<void(const HandChoice&)> go;  // set: runs with `choice`, no Sync
+    HandChoice        choice;
 };
 Pending g_run;
 
@@ -361,6 +366,13 @@ void DrawWhere(const SyncState& st)
     }
 }
 
+std::string UpperGuid(std::string s)
+{
+    for (char& c : s)
+        if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 32);
+    return s;
+}
+
 void DrawHand(const SyncState& st)
 {
     if (g.hand.empty()) {
@@ -428,20 +440,33 @@ void DrawHand(const SyncState& st)
     ImGui::EndDisabled();
     ui::ItemTipText(can_remember ? "Sets \xE2\x98\xB0 \xE2\x80\xBA Tagging view \xE2\x80\xBA Sounds \xE2\x80\xBA Hand-edited placed sounds"
                                  : "Only one rule can be remembered: pick Keep or Overwrite for all of them");
-    const float bw = ui::ButtonWidth("Back##syncback") + ui::ButtonWidth("Sync##syncgo") + ImGui::GetStyle().ItemSpacing.x;
+    const std::string go_label = (g.go ? g.verb : std::string("Sync")) + "##syncgo";
+    const char* const back_label = g.go ? "Cancel##syncback" : "Back##syncback";
+    const float bw = ui::ButtonWidth(back_label) + ui::ButtonWidth(go_label.c_str()) + ImGui::GetStyle().ItemSpacing.x;
     if (!ui::SameLineIfFits(bw)) ImGui::Dummy(ImVec2(0.0f, 0.0f));
     else ImGui::SetCursorScreenPos(ImVec2(std::max(ImGui::GetCursorScreenPos().x, ui::LineRight() - bw), ImGui::GetCursorScreenPos().y));
-    if (ui::SolidButton("Back##syncback")) {
-        g.step = 0;
+    if (ui::SolidButton(back_label)) {
+        if (g.go) g.close = true;
+        else g.step = 0;
         return;
     }
     ImGui::SameLine();
-    if (ui::PrimaryButton("Sync##syncgo")) {
+    if (ui::PrimaryButton(go_label.c_str())) {
         std::map<std::string, bool> over;
         for (const HandRow& r : g.hand)
             for (const std::string& it : r.items) over[it] = r.over;
-        const bool remember = g.dna && can_remember;
-        Run(st, g.chosen, over, remember, all_over ? HandEditRule::Overwrite : HandEditRule::Keep);
+        const bool         remember = g.dna && can_remember;
+        const HandEditRule rule = all_over ? HandEditRule::Overwrite : HandEditRule::Keep;
+        if (g.go) {
+            g_run.set = true;
+            g_run.go = g.go;
+            g_run.choice = HandChoice();
+            for (const auto& kv : over) g_run.choice.overwrite[UpperGuid(kv.first)] = kv.second;
+            g_run.choice.remember = remember;
+            g_run.choice.rule = rule;
+        } else {
+            Run(st, g.chosen, over, remember, rule);
+        }
         g.close = true;
     }
 }
@@ -577,6 +602,31 @@ void OpenSyncDialog(const std::string& lib, const std::string& node)
     g.want_open = true;
 }
 
+void AskHandEdits(const std::vector<HandEditedSound>& sounds, const std::string& verb, std::function<void(const HandChoice&)> go)
+{
+    if (!go) return;
+    if (sounds.empty() || HandEditRuleOf(GetSoundStore(nullptr)) != HandEditRule::Ask) {
+        go(HandChoice());  // nothing to ask: one not listed follows the rule
+        return;
+    }
+    g = Dialog{};
+    for (const HandEditedSound& s : sounds) {
+        HandRow r;
+        char    at[48];
+        std::snprintf(at, sizeof at, " at %.2f s", s.t);
+        r.owner = s.owner;
+        r.name = s.name;
+        r.line = s.owner + at;
+        r.key = s.hand.text;
+        r.items = s.items;
+        g.hand.push_back(r);
+    }
+    g.verb = verb;
+    g.go = std::move(go);
+    g.step = 1;
+    g.want_open = true;
+}
+
 void DrawSyncDialogs()
 {
     if (g.want_open) {
@@ -598,8 +648,13 @@ void DrawSyncDialogs()
         ui::EndModalCard();
     }
     if (!g_run.set) return;
-    const SyncPlacedRequest rq = g_run.rq;
+    const Pending run = g_run;
     g_run = Pending{};
+    if (run.go) {
+        run.go(run.choice);
+        return;
+    }
+    const SyncPlacedRequest rq = run.rq;
     SyncCounts        c;
     const SoundReport rep = SyncPlacedSounds(rq, &c);
     InvalidatePlacedSyncState();

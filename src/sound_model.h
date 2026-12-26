@@ -337,6 +337,16 @@ struct SwitchCase {
     std::vector<std::string> kept;
 };
 
+// A node's volume over Intensity (level_curve.h): points from 0 to 100, `shape` = the segment that leaves the point.
+enum class CurveShape { Linear, Log, Exp, S, Constant };
+struct LevelPoint {
+    double     x = 0.0;
+    double     db = 0.0;
+    CurveShape shape = CurveShape::Linear;
+};
+inline bool operator==(const LevelPoint& a, const LevelPoint& b) { return a.x == b.x && a.db == b.db && a.shape == b.shape; }
+inline bool operator!=(const LevelPoint& a, const LevelPoint& b) { return !(a == b); }
+
 struct SoundNode {
     std::string              uid;
     std::string              parent;  // "" = the library's root
@@ -362,6 +372,11 @@ struct SoundNode {
     std::vector<std::string> layer_roles;
     // 13-31: keep offset_ms on events with a role (off: the offset applies on combined events only).
     bool                     layer_keep_offset = false;
+    // Its volume follows each event's Intensity: this curve's dB on top of volume_db (empty = it does not).
+    std::vector<LevelPoint>  level_curve;
+    // A Blend layer that lasts from the event's Start to its Stop: its sound loops over that length, its volume curves
+    // written as an envelope. Without a Stop it plays once.
+    bool                     layer_span = false;
     // 13-72 (appended): an Unassigned child keeps where it was before the tree gesture that put it there:
     // its path then ("Steps › LocomotionType › Run"), and when it was a Switch value's content, that
     // Switch and value ("Put back where it was"). Set and cleared by the tree edits (library_tree_edit.cpp).
@@ -387,6 +402,10 @@ struct SwitchGroup {
     bool                     rav_owned = false;
     std::vector<SwitchValue> values;
     std::string              default_value;  // 13-18: value uid ("" = the first value); a Switch's own overrides it
+    // Its value follows each event's Intensity, in place of the default: `values` from the softest to the hardest, `cuts`
+    // = where each but the first starts (0..100; empty = equal shares, IntensityCuts).
+    bool                     by_intensity = false;
+    std::vector<double>      cuts;
     std::vector<std::string> kept;
     std::vector<std::string> kept_lines;
 };
@@ -597,10 +616,11 @@ struct PlacedTag {
         // Random's children, a Blend's layers; 0 = a Sound, or an older tag: unknown). Not in operator==, which stays the
         // settings verdict (behind); a differing st makes the sound reshaped (sound_sync_plan.h ReshapedNodes).
         uint32_t    st = 0;
+        uint32_t    curve = 0;  // a hash of its volume curve (0 = none)
         bool operator==(const NodePrint& o) const
         {
             return node == o.node && vol == o.vol && off == o.off && fades == o.fades && sync == o.sync && zones == o.zones &&
-                   level == o.level && on == o.on;
+                   level == o.level && on == o.on && curve == o.curve;
         }
         bool operator!=(const NodePrint& o) const { return !(*this == o); }
     };
@@ -610,11 +630,14 @@ struct PlacedTag {
         int    in_shape = 0, out_shape = 0;       // C_FADEINSHAPE / C_FADEOUTSHAPE
         double in_dir = 0.0, out_dir = 0.0;       // D_FADEINDIR / D_FADEOUTDIR
         double length = 0.0;                      // D_LENGTH
+        bool     has_env = false;                 // false: an older tag, unknown
+        uint32_t env = 0;                         // its take volume envelope (EnvelopeHash; 0 = none)
     };
     std::vector<NodePrint> lib;
     int                    va = -1;
     bool                   has_wr = false;
     Written                wr;
+    bool                   span = false;  // made to last from its event's Start to its Stop
 };
 
 // ---- Shared working types --------------------------------------------------------------------

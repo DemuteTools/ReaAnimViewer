@@ -30,6 +30,7 @@
 #include "event_list.h"
 #include "file_dialogs.h"
 #include "item_clear.h"  // 13-26: Clear item data
+#include "intensity.h"
 #include "item_rules.h"
 #include "library_icons.h"  // 13-14: the tool glyphs (ToolIcon)
 #include "preset_menu_model.h"
@@ -52,6 +53,7 @@
 // Epic 13 (D20, 13-2): the sound hook sites (13-8 Populate, 13-10 Attach).
 #include "tagging_attach_ui.h"
 #include "tagging_assign_ui.h"
+#include "sound_sync_ui.h"
 #include "tagging_populate_ui.h"
 #include "tagging_sound_context.h"
 #include "sound_project.h"  // 10-10f: GetSoundStore (the strip's Sound row)
@@ -3671,6 +3673,12 @@ EventFacts ReadEventFacts(const TaggingModel& m, const ItemRules& rules, const S
         f.speed = FormatDisplay(speed_spec, speed);
         f.values = true;
     }
+    if constexpr (kWithSounds)  // the Built-in Parameter its sounds can follow
+        if (f.values && (e.kind == ShownKind::Detected || e.kind == ShownKind::User)) {
+            char buf[48];
+            std::snprintf(buf, sizeof(buf), " " RAV_DOT " Intensity %.0f", ShownIntensity(m.events, rules.blocks, e));
+            f.strength += buf;
+        }
     // Story 10-9a-2: which of its kind's signatures found a detection (only for a kind with more than one).
     if ((e.kind == ShownKind::Detected || e.kind == ShownKind::Suppressed) && IsAutoBlock(blk)) {
         AutoKind k = AutoKind::Step;
@@ -5966,6 +5974,7 @@ void DrawTaggingPanel(float x, float y, float w, float h)
     RunLater();
     if constexpr (kWithSounds) {  // release: only with the sound library
         DrawAssignWindow(m);  // 13-15b: the Sound assignment window, over the panel
+        DrawSyncDialogs();         // sounds edited by hand: Keep or Overwrite, before a Populate or a Reshuffle
         RunPickedSoundGestures();  // 13-8 fix: the sound menus' and the window's picks, after the widgets
     }
 }

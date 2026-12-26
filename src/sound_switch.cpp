@@ -7,10 +7,12 @@
 #include "sound_switch.h"
 
 #include <algorithm>
+#include <cmath>
 #include <set>
 #include <string>
 #include <vector>
 
+#include "level_curve.h"
 #include "sound_entries.h"  // 13-23: PartIndex, PartOfRole
 #include "sound_record.h"
 
@@ -80,7 +82,7 @@ std::string RoleText(const std::string& key)
 // 13-31 (a): whether a played Blend layer keeps its offset_ms.
 bool LayerOffsetApplies(const SoundNode& c, const std::string& role, bool blend_has_roles)
 {
-    return role.empty() || !blend_has_roles || c.layer_keep_offset;
+    return !c.layer_span && (role.empty() || !blend_has_roles || c.layer_keep_offset);
 }
 
 std::string GroupLabel(const SwitchGroup* g, const SoundNode& sw)
@@ -131,11 +133,13 @@ struct Walker {
         return all;
     }
 
-    void Walk(const SoundNode& n, double gain, double offset)
+    // `level` = the Intensity curves so far; `span` = under a layer that lasts from Start to Stop.
+    void Walk(const SoundNode& n, double gain, double level, double offset, bool span)
     {
         if (stack.count(n.uid)) return;
         stack.insert(n.uid);
         res.path.push_back(n.uid);
+        if (layers.intensity >= 0.0) level += LevelDb(n.level_curve, layers.intensity);
         gain += n.volume_db;  // 13-31: a Blend layer's offset is added by the Blend case (its rule)
 
         switch (n.type) {
@@ -143,7 +147,8 @@ struct Walker {
             ResolvedSound rs;
             rs.node = n.uid;
             rs.offset_ms = offset;
-            rs.gain_db = gain;
+            rs.gain_db = span ? gain : gain + level;
+            rs.span = span;
             rs.part_value = PartFor(n);
             if (hooks.is_missing && hooks.is_missing(n)) {
                 rs.missing = true;
@@ -169,7 +174,7 @@ struct Walker {
             const SoundNode* c = kids[(size_t)idx];
             Seg("Random " + c->name);
             if (c->type == SoundNodeType::Sound) text_open = false;
-            Walk(*c, gain, offset);
+            Walk(*c, gain, level, offset, span);
             break;
         }
         case SoundNodeType::Blend: {
@@ -178,10 +183,11 @@ struct Walker {
             std::vector<const SoundNode*> kids = ChildrenOf(lib, n.uid);
             const bool uses_roles = BlendUsesRoles(lib, n);
             std::vector<const SoundNode*> play;
+            const bool stops = layers.at_stop && std::any_of(kids.begin(), kids.end(), [](const SoundNode* c) { return c->layer_span; });
             for (const SoundNode* c : kids)
-                if (LayerPlays(*c, layers.role, uses_roles)) play.push_back(c);
+                if (!(c->layer_span && layers.at_stop) && LayerPlays(*c, layers.role, uses_roles)) play.push_back(c);
             if (kids.empty()) Gap(n, NodeLabel(&store, n) + ": empty Blend");
-            else if (play.empty())  // Q2: a role no layer holds
+            else if (play.empty() && !stops)  // Q2: a role no layer holds
                 Gap(n, NodeLabel(&store, n) + ": no layer plays on " + RoleText(layers.role));
             // 13-62i (D, P1): a role event on a Blend of several layers none of which has a role: all play, said.
             if (!layers.role.empty() && !uses_roles && kids.size() > 1) {
@@ -197,7 +203,8 @@ struct Walker {
             int round = 0, layer = 0;  // its full rounds drawn before (Antho 2026-10-18), the other child's rank
             for (const SoundNode* c : play) {
                 const size_t before = res.sounds.size();
-                Walk(*c, gain, offset + (LayerOffsetApplies(*c, layers.role, uses_roles) ? c->offset_ms : 0.0));
+                Walk(*c, gain, level, offset + (LayerOffsetApplies(*c, layers.role, uses_roles) ? c->offset_ms : 0.0),
+                     span || (c->layer_span && layers.has_stop));
                 if (c->type != SoundNodeType::Sound || res.sounds.size() != before + 1) continue;
                 ResolvedSound& rs = res.sounds.back();
                 if (rs.missing) continue;
@@ -226,7 +233,16 @@ struct Walker {
             std::string def = DefaultValue(store, n);
             const SoundNode* c = nullptr;
             std::string label = GroupLabel(g, n) + " ";
-            if (from == ValueFrom::Default) {
+            const std::string iv = from == ValueFrom::Default && g && g->by_intensity && layers.intensity >= 0.0
+                                       ? IntensityValue(*g, layers.intensity)
+                                       : std::string();
+            if (!iv.empty()) {
+                label += ValueName(g, iv) + " (Intensity " + std::to_string(std::lround(layers.intensity)) + ")";
+                if (!(c = CaseChild(lib, n, iv))) {
+                    c = CaseChild(lib, n, def);
+                    label += kArrow + ValueName(g, def) + " (default)";
+                }
+            } else if (from == ValueFrom::Default) {
                 c = CaseChild(lib, n, def);
                 label += ValueName(g, def) + " (default)";
             } else if ((c = CaseChild(lib, n, v))) {
@@ -241,7 +257,7 @@ struct Walker {
                     Seg(c->name);
                     text_open = false;
                 }
-                Walk(*c, gain, offset);
+                Walk(*c, gain, level, offset, span);
             } else {
                 if (!(g && g->rav_owned)) Gap(n, label + " has no sound");  // 13-68 v3: a RAV layers Switch's default adds nothing
                 text_open = false;
@@ -415,7 +431,7 @@ Resolution ResolveEvent(const SoundStore& store, const SoundLibrary& lib, const 
         w.Seg(root->name);
         w.text_open = false;
     }
-    w.Walk(*root, 0.0, 0.0);
+    w.Walk(*root, 0.0, 0.0, 0.0, false);
     if (!res.sounds.empty()) {  // 13-21: a gap matters only when it left the event with nothing
         res.gap.clear();
         res.gap_node.clear();
@@ -556,7 +572,7 @@ bool BlendUsesRoles(const SoundLibrary& lib, const SoundNode& blend)
 
 bool LayerPlays(const SoundNode& blend_child, const std::string& role, bool blend_has_roles)
 {
-    return role.empty() || !blend_has_roles || Contains(blend_child.layer_roles, role);
+    return role.empty() || !blend_has_roles || blend_child.layer_span || Contains(blend_child.layer_roles, role);
 }
 
 std::string SwitchNameKey(const std::string& s)

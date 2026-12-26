@@ -406,6 +406,13 @@ add_executable(sync_rows_test sync_rows_test.cpp ../src/sync_rows.cpp ../src/lib
 target_link_libraries(sync_rows_test PRIVATE Threads::Threads)
 target_include_directories(sync_rows_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 add_test(NAME sync_rows COMMAND sync_rows_test)
+# src/intensity.h, src/level_curve.h (the Built-in Parameter Intensity)
+add_executable(intensity_test intensity_test.cpp ../src/intensity.cpp ../src/footstep_synth.cpp ${RAV_AUTO_SRCS} ../src/motion_physics.cpp
+               ../src/motion_whoosh.cpp ../src/bone_events.cpp ../src/rule_record.cpp ../src/event_list.cpp ../src/tagging_signal.cpp
+               ../src/sound_switch.cpp ../src/sound_sync_plan.cpp ../src/sound_entries.cpp ../src/sound_record.cpp ../src/sound_zones.cpp
+               ../src/library_tree_edit.cpp)
+target_include_directories(intensity_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+add_test(NAME intensity COMMAND intensity_test)
 # src/footstep_synth.h (generated footsteps: the math around the network)
 add_executable(footstep_synth_test footstep_synth_test.cpp ../src/footstep_synth.cpp)
 target_include_directories(footstep_synth_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)

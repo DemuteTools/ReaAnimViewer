@@ -1106,6 +1106,8 @@ std::string WrapOne(SoundStore& s, SoundLibrary& lib, const std::string& n, Soun
         SoundNode* wr = FindNode(lib, wu);
         wr->layer_roles = std::move(wn->layer_roles);
         wr->layer_keep_offset = wn->layer_keep_offset;
+        wr->layer_span = wn->layer_span;
+        wn->layer_span = false;
         wn->layer_roles.clear();
         wn->layer_keep_offset = false;
     }
@@ -1175,12 +1177,14 @@ bool UnwrapRows(SoundStore& store, const std::string& lib_uid, const std::vector
             Detach(*lib, ku);  // off the container's cases (a Switch)
             SoundNode* k = FindNode(*lib, ku);
             k->volume_db += c.volume_db;
+            if (k->level_curve.empty()) k->level_curve = c.level_curve;
             k->offset_ms = c.offset_ms + (c.type == SoundNodeType::Blend ? k->offset_ms : 0.0);
             if (k->lands_in.empty()) k->lands_in = c.lands_in;
             if (const SoundNode* cp = c.parent.empty() ? nullptr : FindNode(*lib, c.parent))
                 if (cp->type == SoundNodeType::Blend) {  // 13-31: the node takes the layer's place, its roles too
                     k->layer_roles = c.layer_roles;
                     k->layer_keep_offset = c.layer_keep_offset;
+                    k->layer_span = c.layer_span;
                 }
             if (cu == lib->root) {
                 k->parent.clear();
@@ -1498,6 +1502,7 @@ bool PasteOnto(SoundStore& store, const std::string& src_lib, const std::string&
         if (what == PasteOntoWhat::Settings) {
             SoundNode* t = FindNode(*dst, dst_uid);
             t->volume_db = from.volume_db;
+            t->level_curve = from.level_curve;
             t->avoid_repeat = from.avoid_repeat;
             if (from.type == SoundNodeType::Switch && t->type == SoundNodeType::Switch && from.group_uid == t->group_uid)
                 t->default_value = from.default_value;
@@ -1625,9 +1630,37 @@ bool AddValue(SoundStore& store, const std::string& group_uid, const std::string
     SwitchValue v;
     v.uid = NewSoundUid();
     v.name = UniqueName(name.empty() ? "Value" : name, names);
+    // Its own limits kept: the new value, the hardest, takes the upper half of the last one's share.
+    if (!g->cuts.empty()) g->cuts.push_back((g->cuts.back() + 100.0) / 2.0);
     g->values.push_back(v);
     if (uid) *uid = v.uid;
     return true;
+}
+
+bool SetGroupIntensity(SoundStore& store, const std::string& group_uid, bool on, const std::vector<double>& cuts)
+{
+    SwitchGroup* g = FindGroup(store, group_uid);
+    if (!g || g->rav_owned || (g->by_intensity == on && g->cuts == cuts)) return false;
+    g->by_intensity = on;
+    g->cuts = cuts;
+    return true;
+}
+
+bool MoveValue(SoundStore& store, const std::string& group_uid, const std::string& value_uid, int by)
+{
+    SwitchGroup* g = FindGroup(store, group_uid);
+    if (!g || g->rav_owned) return false;
+    const int n = static_cast<int>(g->values.size());
+    for (int i = 0; i < n; ++i) {
+        if (g->values[static_cast<size_t>(i)].uid != value_uid) continue;
+        const int to = i + by;
+        if (to < 0 || to >= n || to == i) return false;
+        // The value that plays by default stays the one it was (none set: the first).
+        if (g->default_value.empty()) g->default_value = GroupDefaultValue(*g);
+        std::swap(g->values[static_cast<size_t>(i)], g->values[static_cast<size_t>(to)]);
+        return true;
+    }
+    return false;
 }
 
 bool RenameValue(SoundStore& store, const std::string& group_uid, const std::string& value_uid, const std::string& name)
@@ -1652,6 +1685,8 @@ bool DeleteValue(SoundStore& store, const std::string& group_uid, const std::str
     if (!g || g->rav_owned) return false;  // 13-68 v3: RAV's
     auto vit = std::find_if(g->values.begin(), g->values.end(), [&](const SwitchValue& v) { return v.uid == value_uid; });
     if (vit == g->values.end()) return false;
+    if (!g->cuts.empty())  // its share goes to its softer neighbour (the first value's: to the next)
+        g->cuts.erase(g->cuts.begin() + std::clamp<long>(static_cast<long>(vit - g->values.begin()) - 1, 0, static_cast<long>(g->cuts.size()) - 1));
     g->values.erase(vit);
     if (g->default_value == value_uid) g->default_value.clear();  // 13-18 D5: back to the first value
     const std::string gdef = GroupDefaultValue(*g);

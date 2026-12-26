@@ -147,6 +147,10 @@ struct ItemDetection {
 // a rule is skipped and nothing else can run (no rule left, no auto block on).
 ItemDetection DetectItem(MediaItem* item);
 
+// The type's own signal of auto block `b` over the item's clip, one value per sample (the strongest of its lanes, as the
+// Signals view draws them), for the Intensity of a movement from Start to Stop. False when there is none.
+bool ItemAutoSignal(MediaItem* item, const ItemRules& rules, const Block& b, std::vector<double>* out, double* rate_hz);
+
 // The clip map of an item (its take's start offset and rate), for a clip of `clip_len` seconds.
 ItemClipMap ItemClipMapOf(MediaItem* item, double clip_len);
 

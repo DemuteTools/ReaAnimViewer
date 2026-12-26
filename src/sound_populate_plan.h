@@ -138,6 +138,8 @@ struct DesiredSlot {
     // gain_db when it has no pieces: a pile, Takes, as copied). Not compared: a kept item's volume is rewritten
     // (KeptItemVolume).
     std::vector<double> piece_db;
+    bool                span = false;  // it lasts from the event's Start to its Stop
+    double              gain = 0.0;    // the placement's dB (its pieces' own on top)
     bool                pile = false;  // a folder pile (its members' volumes are relative to their source's)
 };
 // 13-62i (D, P2): DesiredSlot::piece_db of a sound resolved at `gain_db` placed as `pieces` (PieceApplyFor):

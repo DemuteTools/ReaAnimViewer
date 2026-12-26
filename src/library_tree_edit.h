@@ -217,6 +217,10 @@ bool RenameGroup(SoundStore& store, const std::string& group_uid, const std::str
 // Switch of any library uses it (an orphan).
 bool DeleteGroup(SoundStore& store, const std::string& group_uid);
 bool AddValue(SoundStore& store, const std::string& group_uid, const std::string& name, std::string* uid);
+// Whether the group's value follows each event's Intensity, and where its values start (empty = equal shares).
+bool SetGroupIntensity(SoundStore& store, const std::string& group_uid, bool on, const std::vector<double>& cuts);
+// Swaps a value with the one `by` places away: the first value is the softest of a group that follows Intensity.
+bool MoveValue(SoundStore& store, const std::string& group_uid, const std::string& value_uid, int by);
 bool RenameValue(SoundStore& store, const std::string& group_uid, const std::string& value_uid, const std::string& name);
 // Decision 2 (Antho 2026-10-12): every Switch on the group, in every library: the value's
 // content goes to Unassigned; a default naming it becomes "" (it follows the group) when the

@@ -5,6 +5,7 @@
 // REAPER undo point (sound_populate.h); the decisions are sound_populate_plan.h's.
 
 #include "tagging_populate_ui.h"
+#include "intensity.h"
 #include "watchdog.h"  // freeze audit: breadcrumbs and scopes
 
 #ifdef _WIN32
@@ -34,6 +35,7 @@
 #include "sound_project.h"
 #include "sound_record.h"
 #include "sound_switch.h"
+#include "sound_sync_ui.h"
 #include "tagging_assign_ui.h"
 #include "tagging_session.h"
 #include "ui_flow.h"
@@ -301,7 +303,7 @@ void DrawAutoSoundRow(MediaItem* item, const ItemRules& rules, const std::vector
 
 void DrawEventSoundSection(const TaggingSoundContext& ctx, const ShownEvent& e)
 {
-    if (!ctx.item || !ctx.rules || ctx.rule < 0 || static_cast<size_t>(ctx.rule) >= ctx.rules->blocks.size()) return;
+    if (!ctx.item || !ctx.model || !ctx.rules || ctx.rule < 0 || static_cast<size_t>(ctx.rule) >= ctx.rules->blocks.size()) return;
     if (e.kind != ShownKind::Detected && e.kind != ShownKind::User) return;
     const SoundStore&  store = GetSoundStore(nullptr);
     const ItemSounds&  rec = Rec(ctx.item).rec;
@@ -332,6 +334,13 @@ void DrawEventSoundSection(const TaggingSoundContext& ctx, const ShownEvent& e)
         PartOfBlock(blk, &part, &type);
         ValueLayers layers = ResolveAssignFor(store, rec, ch, rid, part, type, t).layers;
         layers.role = EventRoleKey(blk);  // 13-23 (D1): the part a divided Sound plays, as Populate
+        const std::vector<ShownEvent>& shown = ctx.model->events;  // the Intensity and the Stop, as Populate
+        layers.intensity = ShownIntensity(shown, ctx.rules->blocks, e);
+        for (size_t i = 0; i < shown.size(); ++i)
+            if (shown[i].kind == e.kind && shown[i].block == e.block && std::fabs(shown[i].t - e.t) < 1e-6) {
+                layers.has_stop = StopTimeOf(shown, ctx.rules->blocks, i, &layers.at_stop) >= 0.0;
+                break;
+            }
         const Resolution res = ResolveEvent(store, *lib, layers, MakeDrawHooks(st, ed, nullptr));
         ui::SubText(res.blocked ? ("Blocked: " + res.reason).c_str() : res.path_text.c_str());
         if (!res.blocked && !res.gap.empty()) ui::ToneText("Nothing placed: " + res.gap, ui::kWarn, true);
@@ -394,12 +403,12 @@ void PickSoundGesture(std::function<SoundReport()> gesture)
 
 // Populate (or, with `restore`, Populate placing again the sounds deleted by hand: the line's Restore), then
 // the line says what happened (Antho 2026-10-12: a Populate with nothing to do looked broken).
-static void RunPopulate(const std::vector<MediaItem*>& items, bool restore, const PopulateProgressFn& progress)
+static void RunPopulate(const std::vector<MediaItem*>& items, bool restore, const HandChoice& hand, const PopulateProgressFn& progress)
 {
     RAV_SCOPE("Populate", items.size());  // freeze audit (its items)
     int               events = 0;
     PopulateCounts    counts;
-    const SoundReport rep = PopulateItemsCounted(items, &events, &counts, restore, progress);
+    const SoundReport rep = PopulateItemsCounted(items, &events, &counts, restore, progress, {}, hand);
     Remember(rep, events);
     bool trouble = false;  // missing / blocked / no-sound lines: the summary already says why
     for (const ReportLine& l : rep.lines)
@@ -430,14 +439,16 @@ struct PendingPopulate {
     bool                    has = false;
     bool                    restore = false;
     std::vector<MediaItem*> items;
+    HandChoice              hand;
 };
 PendingPopulate g_pending;
 }  // namespace
 
-static void QueuePopulate(const std::vector<MediaItem*>& items, bool restore)
+static void QueuePopulate(const std::vector<MediaItem*>& items, bool restore, const HandChoice& hand = {})
 {
     if (g_pending.has || items.empty()) return;
     g_pending.has = true;
+    g_pending.hand = hand;
     g_pending.restore = restore;
     g_pending.items = items;
 }
@@ -462,7 +473,7 @@ void RunPendingPopulate(const PopulateProgressFn& progress)
         Running() { g_job_running = true; }
         ~Running() { g_job_running = false; }
     } running;
-    RunPopulate(items, job.restore, progress);
+    RunPopulate(items, job.restore, job.hand, progress);
 }
 
 void DropPendingPopulate()
@@ -515,19 +526,26 @@ void DrawPopulateRow(const TaggingSoundContext& ctx, float attach_w)
     }
     const bool none = sel.empty() || g_pending.has;
     if (none) ImGui::BeginDisabled();
-    if (ui::PrimaryButton(label, ImVec2(populate_w, 0.0f))) QueuePopulate(sel, false);
+    if (ui::PrimaryButton(label, ImVec2(populate_w, 0.0f)))
+        AskHandEdits(HandEditedSounds(sel), "Populate", [sel](const HandChoice& hand) { QueuePopulate(sel, false, hand); });
     if (none) ImGui::EndDisabled();
     ui::ItemTipText(sel.empty() ? "Select animation items"
                          : "Places each event's sound on the selected items and their linked copies.\n"
-                           "Placed sounds you moved stay where you put them; the ones you deleted by hand stay\n"
+                           "For the placed sounds you edited in REAPER, RAV asks; the ones you deleted by hand stay\n"
                            "deleted (Restore, on the line below, places them again). One undo point.");
     ImGui::SameLine();
     if (none) ImGui::BeginDisabled();
-    if (ui::SolidButton("Reshuffle##ravreshuffle", ImVec2(reshuffle_w, 0.0f))) Remember(ReshuffleItems(sel), -1);
+    if (ui::SolidButton("Reshuffle##ravreshuffle", ImVec2(reshuffle_w, 0.0f)))
+        AskHandEdits(HandEditedSounds(sel), "Reshuffle", [sel](const HandChoice& hand) {
+            std::vector<MediaItem*> items;  // still in the project (the dialog may have stayed open)
+            for (MediaItem* it : sel)
+                if (ValidatePtr2(nullptr, it, "MediaItem*")) items.push_back(it);
+            Remember(ReshuffleItems(items, hand), -1);
+        });
     if (none) ImGui::EndDisabled();
     ui::ItemTipText(sel.empty() ? "Select animation items"
-                         : "New random picks for the placed sounds, at their places. Sounds you moved or deleted\n"
-                           "by hand, and hand picks, stay. One undo point.");
+                         : "New random picks for the placed sounds, at their places. Hand picks and the sounds you\n"
+                           "deleted stay; for the ones you edited in REAPER, RAV asks. One undo point.");
     // Story 10-10f: Repopulate (moved from Options > Sounds), the same action, confirmed in a bubble over it.
     ImGui::SameLine();
     const bool no_repop = none || g_count.repop_items == 0;

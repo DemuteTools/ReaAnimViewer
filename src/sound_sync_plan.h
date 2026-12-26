@@ -94,10 +94,11 @@ std::string SyncNodePath(const SoundStore& store, const SoundLibrary& lib, const
 
 struct HandEdit {
     bool        vol = false, fades = false, length = false, moved = false;
+    bool        curve = false;  // its take volume envelope
     double      vol_db = 0.0;   // the user's change of its volume (dB)
     double      nudge_s = 0.0;  // its nudge
     std::string text;           // "volume −4 dB, moved +12 ms, fade-out 40 ms, length"
-    bool Any() const { return vol || fades || length || moved; }
+    bool Any() const { return vol || fades || length || moved || curve; }
 };
 // What the user changed on a placed item: `wr` = what RAV wrote, `now` = the item now, `nudge_s` = its nudge (the
 // item record's offset). Tolerances: 0.05 dB, 0.5 ms, curvature 0.001.

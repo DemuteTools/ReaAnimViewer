@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "level_curve.h"
 #include "sound_record.h"  // FindNode, FindGroup, ChildrenOf
 #include "sound_switch.h"  // DefaultValue
 
@@ -111,6 +112,7 @@ std::string HandText(const HandEdit& h, const PlacedWrite* wr, const PlacedWrite
         }
         Add(t, f.empty() ? std::string(wr && now ? "fade shape" : "fades") : f);
     }
+    if (h.curve) Add(t, "volume curve");
     if (h.length) Add(t, "length");
     return t;
 }
@@ -125,6 +127,15 @@ NodePrint PrintOf(const SoundNode& n, int variation)
     p.node = n.uid;
     p.vol = n.volume_db;
     p.off = n.offset_ms;
+    if (!n.level_curve.empty()) {
+        Hasher c;
+        for (const LevelPoint& q : n.level_curve) {
+            c.Num(q.x);
+            c.Num(q.db);
+            c.Int(static_cast<int>(q.shape));
+        }
+        p.curve = c.Get();
+    }
     if (n.type != SoundNodeType::Sound) return p;
     const SoundData& d = n.sound;
     Hasher           fades, sync, zones, level;
@@ -217,6 +228,10 @@ uint32_t StructureOf(const SoundStore& store, const SoundLibrary& lib, const Sou
         for (const SwitchCase& c : n.cases)
             if (c.value_uid == def && c.child_uid == child) plays_default = true;
         h.Int(plays_default ? 1 : 0);
+        if (const SwitchGroup* g = FindGroup(store, n.group_uid); g && g->by_intensity) {
+            for (const SwitchValue& v : g->values) h.Str(v.uid);
+            for (double c : IntensityCuts(*g)) h.Num(c);
+        }
         break;
     }
     case SoundNodeType::Blend:
@@ -225,6 +240,7 @@ uint32_t StructureOf(const SoundStore& store, const SoundLibrary& lib, const Sou
             h.Int(static_cast<long long>(c->layer_roles.size()));
             for (const std::string& r : c->layer_roles) h.Str(r);
             h.Int(c->layer_keep_offset ? 1 : 0);
+            if (c->layer_span) h.Int(2);
         }
         break;
     case SoundNodeType::Random: {
@@ -365,6 +381,7 @@ std::string DescribeChange(const NodePrint& was, const NodePrint& now, int varia
     std::string t;
     if (std::fabs(was.vol - now.vol) > 1e-9) Add(t, "Volume " + Value(was.vol, " dB") + kArrow + Value(now.vol, " dB"));
     if (std::fabs(was.off - now.off) > 1e-9) Add(t, "Blend offset " + Value(was.off, "") + kArrow + Value(now.off, " ms"));
+    if (was.curve != now.curve) Add(t, "volume curve");
     if (was.fades != now.fades) Add(t, "fades");
     if (was.sync != now.sync) Add(t, "sync");
     if (was.zones != now.zones) Add(t, "zones");
@@ -383,8 +400,9 @@ bool AdoptVolumes(std::vector<NodePrint>& stored, const std::vector<NodePrint>& 
     if (stored.size() != now.size()) return false;
     bool changed = false;
     for (size_t i = 0; i < stored.size(); ++i)
-        if (stored[i].node == now[i].node && stored[i].vol != now[i].vol) {
+        if (stored[i].node == now[i].node && (stored[i].vol != now[i].vol || stored[i].curve != now[i].curve)) {
             stored[i].vol = now[i].vol;
+            stored[i].curve = now[i].curve;
             changed = true;
         }
     return changed;
@@ -456,6 +474,7 @@ HandEdit HandEdits(const PlacedWrite& wr, const PlacedWrite& now, double nudge_s
               wr.in_shape != now.in_shape || wr.out_shape != now.out_shape || std::fabs(wr.in_dir - now.in_dir) > 0.001 ||
               std::fabs(wr.out_dir - now.out_dir) > 0.001;
     h.length = std::fabs(wr.length - now.length) > ms;
+    h.curve = wr.has_env && now.has_env && wr.env != now.env;
     if (std::isfinite(nudge_s) && std::fabs(nudge_s) > ms) {
         h.moved = true;
         h.nudge_s = nudge_s;
@@ -477,6 +496,7 @@ void MergeHandEdit(HandEdit& a, const HandEdit& b)
     a.fades = a.fades || b.fades;
     a.length = a.length || b.length;
     a.moved = a.moved || b.moved;
+    a.curve = a.curve || b.curve;
     a.text = HandText(a, nullptr, nullptr);  // several items: their fades said as "fades"
 }
 

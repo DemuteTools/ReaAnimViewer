@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "intensity.h"  // EnvPoint
 #include "reaper_api.h"
 #include "sound_model.h"
 #include "sound_place_plan.h"
@@ -170,6 +171,12 @@ PlacedTag::Written ReadPlacedWritten(MediaItem* item);
 void SetPlacedPosition(MediaItem* item, double pos);
 // Sets a placed item's D_VOL (13-35: a hand edit kept on a sound placed again).
 void SetPlacedVolume(MediaItem* item, double vol);
+// The volume envelope of a placed item's active take: time in item seconds (whatever its play rate), linear gain.
+std::vector<EnvPoint> ReadPlacedEnvelope(MediaItem* item);
+bool WritePlacedEnvelope(MediaItem* item, const std::vector<EnvPoint>& env);
+// A placed item made to last `length` seconds from where it starts: what it plays of its source loops over it, from `from`
+// (0..1) of the way in; `env` = its volume (empty = none).
+bool ApplySpan(MediaItem* item, double length, double from, const std::vector<EnvPoint>& env);
 
 }  // namespace rav
 

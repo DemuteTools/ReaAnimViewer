@@ -670,7 +670,7 @@ double BlendOffsetMs(const SoundLibrary& lib, const std::string& node_uid, const
             bool uses_roles = false;
             if (!role.empty() && !n->layer_keep_offset)
                 for (const SoundNode* c : ChildrenOf(lib, p->uid)) uses_roles |= !c->layer_roles.empty();
-            if (!uses_roles) ms += n->offset_ms;
+            if (!uses_roles && !n->layer_span) ms += n->offset_ms;
         }
         n = p;
     }

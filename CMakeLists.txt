@@ -287,6 +287,7 @@ if(WIN32)
             src/library_view_ui.cpp
             src/library_icons.cpp
             src/library_tree_ui.cpp
+            src/library_intensity_ui.cpp
             src/library_node_ui.cpp
             src/zone_hit.cpp  # 13-62h (Lot E1)
             src/zone_wave_ui.cpp  # 13-62h (Lot E1)
@@ -328,6 +329,7 @@ if(WIN32)
             src/ravlib.cpp
             src/library_sync.cpp
             src/sound_home_plan.cpp
+            src/intensity.cpp               # the Built-in Parameter Intensity
             src/footstep_synth.cpp          # generated footsteps
             src/sound_generate.cpp
             src/sound_tracks.cpp

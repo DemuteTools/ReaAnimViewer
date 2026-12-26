@@ -29,7 +29,9 @@
 #include "auto_detect.h"  // generated footsteps: an event's kind
 #include "event_list.h"
 #include "footstep_synth.h"
+#include "intensity.h"
 #include "item_rules.h"
+#include "level_curve.h"
 #include "library_user_ui.h"  // 13-11: File Sounds are placed straight from their file
 #include "ravlib.h"
 #include "rule_record.h"
@@ -240,6 +242,9 @@ struct PopOpts {
     std::function<void(int, int)> on_event;
     // A Reshuffle: the generated sounds are made again (they have no other variation to draw).
     bool regenerate = false;
+    // The sounds edited by hand to put back to the Library's settings (GUID, upper case -> true) or to keep (false); one not
+    // listed follows the project's rule (Overwrite; else kept).
+    const std::map<std::string, bool>* hand = nullptr;
     // 13-68 (Antho 2026-10-18): the draws carried from item to item of one gesture, items in time order, so
     // avoid-repeat holds across separate animation items (three Jump clips, one FS L each, drew 2, 2, 1). Optional.
     std::map<std::string, std::vector<int>>* carry = nullptr;
@@ -486,7 +491,8 @@ struct SyncRun {
 };
 
 // 13-35: the tag's Library prints and what RAV wrote, stamped from the store now (the item as it is).
-void StampPlaced(MediaItem* it, const SoundStore& store, const SoundLibrary& lib, const std::string& node, int variation)
+void StampPlaced(MediaItem* it, const SoundStore& store, const SoundLibrary& lib, const std::string& node, int variation,
+                 bool span = false)
 {
     PlacedTag tag;
     if (!it || !ReadPlacedTag(it, &tag)) return;
@@ -494,6 +500,7 @@ void StampPlaced(MediaItem* it, const SoundStore& store, const SoundLibrary& lib
     tag.va = variation;
     tag.has_wr = true;
     tag.wr = ReadPlacedWritten(it);
+    tag.span = span;
     // A field kept unread stands for its value on write: dropped, so the new prints are written.
     tag.kept.erase(std::remove_if(tag.kept.begin(), tag.kept.end(),
                                   [](const std::string& k) {
@@ -533,27 +540,32 @@ bool InSyncScope(MediaItem* it, const SoundStore& store, const SyncRun& run, Pla
     return false;
 }
 
-// What a generated footstep does on each event of a rule. The model only makes whole steps: with heel and toe marked
-// apart, the heel gets the step and the toe that follows it nothing (Covered); a toe landing alone gets the step.
+// What Populate needs of an event besides its time. `use`: a generated footstep on it. The model only makes whole steps:
+// with heel and toe marked apart, the heel gets the step and the toe that follows it nothing (Covered); a toe landing alone
+// gets the step.
 enum class FootstepUse { Step, Covered, NotAStep };
-struct FootstepEvent {
+struct EventFacts {
     std::string rid;
     double      t = 0.0;
+    int         block = -1;
+    double      intensity = kNoIntensity;
+    double      stop_t = -1.0;    // where its motion ends (its Stop event); < 0 = it has none
+    bool        at_stop = false;  // it is such a Stop
     FootstepUse use = FootstepUse::Step;
-    double      force = 0.5;
 };
 constexpr double kHeelToToeS = 0.4;  // a toe this soon after its foot's heel is the same step
 
-std::vector<FootstepEvent> FootstepEventsOf(const std::vector<ShownEvent>& shown, const std::vector<Block>& blocks)
+std::vector<EventFacts> EventFactsOf(const std::vector<ShownEvent>& shown, const std::vector<Block>& blocks)
 {
     struct Contact {
         double t;
         char   side;
     };
-    std::vector<Contact>       heels;
-    std::vector<FootstepEvent> out;
+    std::vector<Contact>    heels;
+    std::vector<EventFacts> out;
     for (int pass = 0; pass < 2; ++pass)  // the heels first
-        for (const ShownEvent& e : shown) {
+        for (size_t i = 0; i < shown.size(); ++i) {
+            const ShownEvent& e = shown[i];
             if ((e.kind != ShownKind::Detected && e.kind != ShownKind::User) || e.block < 0 ||
                 static_cast<size_t>(e.block) >= blocks.size())
                 continue;
@@ -565,25 +577,117 @@ std::vector<FootstepEvent> FootstepEventsOf(const std::vector<ShownEvent>& shown
                 if (known && b.enabled && (kind == AutoKind::Heel || kind == AutoKind::LandHeel)) heels.push_back({e.t, side});
                 continue;
             }
-            FootstepEvent f;
+            EventFacts f;
             f.rid = b.rid;
             f.t = e.t;
+            f.block = e.block;
+            f.intensity = ShownIntensity(shown, blocks, e);
+            f.stop_t = StopTimeOf(shown, blocks, i, &f.at_stop);
             const AutoType type = AutoTypeOfKind(kind);
             if (known && type != AutoType::Step && type != AutoType::Land) f.use = FootstepUse::NotAStep;
             if (known && (kind == AutoKind::Toe || kind == AutoKind::LandToe))
                 for (const Contact& h : heels)
                     if (h.side == side && e.t >= h.t && e.t - h.t <= kHeelToToeS) f.use = FootstepUse::Covered;
-            if (known) f.force = FootstepForce(e.strength, type == AutoType::Land);  // a bone rule: no known scale, the middle
             out.push_back(f);
         }
     return out;
 }
 
-FootstepEvent FootstepUseAt(const std::vector<FootstepEvent>& events, const std::string& rid, double t)
+const EventFacts& FactsAt(const std::vector<EventFacts>& events, const std::string& rid, double t)
 {
-    for (const FootstepEvent& e : events)
+    static const EventFacts none;
+    for (const EventFacts& e : events)
         if (e.rid == rid && std::fabs(e.t - t) < 1e-6) return e;
-    return FootstepEvent();
+    return none;
+}
+
+// How a placed sound's own edits in REAPER are met when it is placed again: read off its old items, put on the new ones.
+struct KeptEdits {
+    HandEdit              hand;
+    PlacedWrite           first, last;  // its first / last item (by position): their fade-in / fade-out
+    double                ratio = 1.0;  // its volume change
+    bool                  has_ratio = false;
+    std::vector<EnvPoint> env;          // its volume envelope, over `env_len` seconds
+    double                env_len = 0.0;
+};
+
+KeptEdits ReadKeptEdits(const std::vector<std::pair<MediaItem*, double>>& items)  // with their nudge
+{
+    KeptEdits k;
+    double    first_pos = 0.0, last_pos = 0.0;
+    bool      any = false;
+    for (const auto& in : items) {
+        PlacedTag tag;
+        if (!in.first || !ReadPlacedTag(in.first, &tag) || !tag.has_wr) continue;
+        const PlacedWrite now = ReadPlacedWritten(in.first);
+        const HandEdit    h = HandEdits(tag.wr, now, in.second);
+        if (h.curve && !k.hand.curve) {
+            k.env = ReadPlacedEnvelope(in.first);
+            k.env_len = now.length;
+        }
+        MergeHandEdit(k.hand, h);
+        if (h.vol && !k.has_ratio && tag.wr.vol != 0.0 && std::isfinite(now.vol / tag.wr.vol)) {
+            k.ratio = now.vol / tag.wr.vol;
+            k.has_ratio = true;
+        }
+        const double pos = GetMediaItemInfo_Value(in.first, "D_POSITION");
+        if (!any || pos < first_pos) {
+            first_pos = pos;
+            k.first = now;
+        }
+        if (!any || pos >= last_pos) {
+            last_pos = pos;
+            k.last = now;
+        }
+        any = true;
+    }
+    return k;
+}
+
+// Keep: the user's volume (relative), fades and envelope on the sound's new items, already stamped with what RAV wrote (so
+// they stay edits). `same_length` = its length too.
+void PutKeptEdits(const KeptEdits& k, const std::vector<MediaItem*>& items, bool same_length)
+{
+    if (!k.hand.Any() || items.empty()) return;
+    if (k.hand.vol && k.has_ratio)
+        for (MediaItem* it : items) SetPlacedVolume(it, GetMediaItemInfo_Value(it, "D_VOL") * k.ratio);
+    if (k.hand.length && same_length && f_set_item_value) f_set_item_value(items.front(), "D_LENGTH", k.first.length);
+    if (k.hand.fades) {
+        MediaItem* first = items.front();
+        MediaItem* last = items.front();
+        for (MediaItem* it : items) {
+            if (GetMediaItemInfo_Value(it, "D_POSITION") < GetMediaItemInfo_Value(first, "D_POSITION")) first = it;
+            if (GetMediaItemInfo_Value(it, "D_POSITION") >= GetMediaItemInfo_Value(last, "D_POSITION")) last = it;
+        }
+        auto put = [](MediaItem* it, const PlacedWrite& w, bool in, bool out) {
+            FadeApply fa;
+            fa.set_in = fa.shape_in = in;
+            fa.set_out = fa.shape_out = out;
+            fa.in = w.fade_in;
+            fa.out = w.fade_out;
+            fa.in_shape = w.in_shape;
+            fa.out_shape = w.out_shape;
+            fa.in_dir = w.in_dir;
+            fa.out_dir = w.out_dir;
+            PlacedUpdate u;
+            u.fades = &fa;
+            u.vol = GetMediaItemInfo_Value(it, "D_VOL");
+            UpdatePlacedItem(it, u);
+        };
+        if (first == last) {
+            PlacedWrite w = k.first;
+            w.fade_out = k.last.fade_out;
+            w.out_shape = k.last.out_shape;
+            w.out_dir = k.last.out_dir;
+            put(first, w, true, true);
+        } else {
+            put(first, k.first, true, false);
+            put(last, k.last, false, true);
+        }
+    }
+    if (k.hand.curve)
+        for (MediaItem* it : items)
+            WritePlacedEnvelope(it, k.env_len > 0.0 ? StretchEnvelope(k.env, GetMediaItemInfo_Value(it, "D_LENGTH") / k.env_len) : k.env);
 }
 
 // One item: prune, draw, place / replace / remove, write its record. `events` counts the events
@@ -677,8 +781,33 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
     // The events and their passes: the one list the follow (13-9) also reads (SoundEventsOf).
     const std::vector<ShownEvent>  shown = BuildEventList(det.events, det.rules.events, blocks.size());
     const std::vector<FollowEvent> sound_events = SoundEventsOf(shown, blocks, det.map);
-    // What a generated footstep needs of each event (the model makes whole steps).
-    const std::vector<FootstepEvent> footsteps = FootstepEventsOf(shown, blocks);
+    const std::vector<EventFacts> facts = EventFactsOf(shown, blocks);
+    const bool                    over_rule = HandEditRuleOf(store) == HandEditRule::Overwrite;
+    auto hand_overwrite = [&](const std::string& item_guid) {
+        const std::map<std::string, bool>* m = o.sync ? &o.sync->overwrite : o.hand;
+        if (m) {
+            const auto hit = m->find(GuidKey(item_guid));
+            if (hit != m->end()) return hit->second;
+        }
+        return o.sync ? false : over_rule;
+    };
+    // The signal of a rule's type over the clip, read once (a movement from Start to Stop).
+    struct Signal {
+        bool                ok = false;
+        std::vector<double> v;
+        double              rate = 0.0;
+    };
+    std::map<int, Signal> signals;
+    auto signal_of = [&](int block) -> const Signal& {
+        auto hit = signals.find(block);
+        if (hit == signals.end()) {
+            hit = signals.emplace(block, Signal()).first;
+            Signal& sg = hit->second;
+            if (block >= 0 && static_cast<size_t>(block) < blocks.size())
+                sg.ok = ItemAutoSignal(item, det.rules, blocks[static_cast<size_t>(block)], &sg.v, &sg.rate);
+        }
+        return hit->second;
+    };
     const int n_events = static_cast<int>(sound_events.size());
     int       handled = 0;
     // Resilience (Antho 2026-10-19, "not resilient to timeline manipulations"): the record brought back in line with the
@@ -804,6 +933,36 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
         };
         ValueLayers layers = ea.layers;
         if (const auto ro = role_of.find(rid); ro != role_of.end()) layers.role = ro->second;  // 13-23: picks the part
+        const EventFacts& fact = FactsAt(facts, rid, e.t);
+        layers.intensity = fact.intensity;
+        layers.has_stop = fact.stop_t > e.t;
+        layers.at_stop = fact.at_stop;
+        // A "Start to Stop" sound: how long it lasts on a pass (cut at the item's end) and its envelope there.
+        auto span_length = [&](int pass) {
+            const double at = pass >= 0 && static_cast<size_t>(pass) < e.passes.size() ? e.passes[static_cast<size_t>(pass)].project_t : e.project_t;
+            const double full = (fact.stop_t - e.t) / det.map.rate;
+            return std::max(0.01, std::min(full, det.map.item_pos + det.map.item_len - at));
+        };
+        std::vector<TimedValue> moved;
+        auto span_envelope = [&](const std::string& node, int pass) -> std::vector<EnvPoint> {
+            bool curves = false;
+            for (const SoundNode* n = FindNode(*lib, node); n; n = n->parent.empty() ? nullptr : FindNode(*lib, n->parent))
+                curves = curves || !n->level_curve.empty();
+            if (!curves) return {};
+            if (moved.empty()) {
+                const Signal& sg = signal_of(fact.block);
+                if (sg.ok) moved = SpanIntensity(sg.v, sg.rate, e.t, fact.stop_t, fact.intensity);
+                if (moved.empty()) moved = {{0.0, fact.intensity}, {fact.stop_t - e.t, fact.intensity}};
+            }
+            std::vector<TimedValue> heard = moved;
+            const double            full = (fact.stop_t - e.t) / det.map.rate, len = span_length(pass);
+            if (len < full - 1e-6) {
+                const double end = moved.back().t * len / full;
+                heard.erase(std::remove_if(heard.begin(), heard.end(), [end](const TimedValue& p) { return p.t > end; }), heard.end());
+                if (heard.size() < 2) heard = {{0.0, moved.front().v}, {end, moved.front().v}};
+            }
+            return SpanEnvelope(heard, [&](double in) { return PathLevelDb(*lib, node, in); }, len);
+        };
         // 13-35 fix: a Sync keeps the draw that plays. Its stored draws, each Random's child and each Sound's variation
         // read from what is placed (a record drawn again apart from its sounds is repaired: SyncKeptDraws), every pick
         // kept as is (read as by hand: avoid repeat never draws it again) unless no longer on.
@@ -886,7 +1045,7 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
                 const SoundNode* n = FindNode(*lib, s.node);
                 if (!n) continue;
                 if (!n->sound.source.gen.empty()) {
-                    const FootstepUse use = FootstepUseAt(footsteps, rid, e.t).use;
+                    const FootstepUse use = fact.use;
                     if (use == FootstepUse::NotAStep)
                         say(ReportKind::NoSound, NodeName(n) + ": generated footsteps are for steps and landings only", n->uid);
                     if (use != FootstepUse::Step) continue;  // Covered: the heel's sound has the toe in it
@@ -940,9 +1099,16 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
                             if (a.anchor) sync = a.slice.snap_offset / rate;
                     }
                 }
+                // From Start to Stop: one item from the start (a folder pile plays as it is, at the event's Intensity).
+                const bool   span = s.span && !pile;
+                const double gain = s.span && pile ? s.gain_db + PathLevelDb(*lib, n->uid, fact.intensity) : s.gain_db;
+                if (span) {
+                    if (pa.size() > 1) pa.resize(1);
+                    pieces = static_cast<int>(pa.size());
+                    sync = 0.0;
+                }
                 // 13-62i (D, P2): each item's dB now (a pile: one, its anchor zone's gain on top).
-                const std::vector<double> piece_db =
-                    pile ? std::vector<double>{PileGainDb(pa, s.gain_db)} : PieceDbFor(pa, s.gain_db);
+                const std::vector<double> piece_db = pile ? std::vector<double>{PileGainDb(pa, gain)} : PieceDbFor(pa, gain);
                 for (int p : on) {
                     DesiredSlot d;
                     d.pass = p;
@@ -953,6 +1119,8 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
                     d.sync = sync;
                     d.piece_db = piece_db;
                     d.pile = pile;
+                    d.span = span;
+                    d.gain = gain;
                     desired.push_back(d);
                     desired_rs.push_back(&s);
                 }
@@ -1049,10 +1217,6 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
                 if (sync_in.count(i)) return true;
             return false;
         };
-        auto sync_overwrite = [&](const std::string& item_guid) {
-            const auto hit = o.sync->overwrite.find(GuidKey(item_guid));
-            return hit != o.sync->overwrite.end() && hit->second;
-        };
         // 13-35: a Keep step of a Sync: the slot's items brought to the Library's settings in place (their span, snap,
         // fades and volume, then their position: the Blend offset and the sync point), each hand edit met as chosen;
         // their tags stamped. Pieces, a single item or a folder pile (its volume and position alone).
@@ -1107,7 +1271,7 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
                 const PlacedWrite now = ReadPlacedWritten(it);
                 const HandEdit    hand = tag.has_wr ? HandEdits(tag.wr, now, pl.offset_s) : HandEdit{};
                 one.hand = hand.Any();
-                one.over = one.hand && sync_overwrite(pl.item_guid);
+                one.over = one.hand && hand_overwrite(pl.item_guid);
                 const double want = kd.piece_db.empty() ? (tag.has_g ? tag.g : 0.0)
                                                         : kd.piece_db[std::min(static_cast<size_t>(pi), kd.piece_db.size() - 1)];
                 const PlacedWrite wr = tag.has_wr ? tag.wr : now;
@@ -1181,6 +1345,27 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
             if (o.regenerate && step.act == SlotAction::Keep) {
                 const SoundNode* kept = FindNode(*lib, desired[static_cast<size_t>(step.desired)].node);
                 if (kept && !kept->sound.source.gen.empty()) step.act = SlotAction::SetVariation;
+            }
+            if (step.act == SlotAction::Keep && !o.fill_passes) {
+                // Placed again with the same draw: a movement whose length or curve is no longer what RAV wrote (a Sync:
+                // always, its item is one with its envelope), and an edited sound to put back to the Library's settings.
+                const DesiredSlot& kd = desired[static_cast<size_t>(step.desired)];
+                bool               again = kd.span && o.sync != nullptr;
+                for (int i : step.existing) {
+                    const SoundPlacement& pl = ev->placed[static_cast<size_t>(i)];
+                    MediaItem*            it = again ? nullptr : FindItemByGuid(pl.item_guid);
+                    PlacedTag             tag;
+                    if (!it || !ReadPlacedTag(it, &tag) || !tag.has_wr) continue;
+                    if (kd.span != tag.span) {
+                        again = true;
+                    } else if (kd.span) {
+                        again = std::fabs(tag.wr.length - span_length(kd.pass)) > 0.0005 ||
+                                tag.wr.env != EnvelopeHash(span_envelope(kd.node, kd.pass));
+                    }
+                    if (!o.sync && !again && hand_overwrite(pl.item_guid))
+                        again = HandEdits(tag.wr, ReadPlacedWritten(it), pl.offset_s).Any();
+                }
+                if (again) step.act = SlotAction::SetVariation;
             }
             if (o.sync) {  // 13-35: Sync keeps the draw: no new sound, none removed, no node replaced by another
                 const SyncStep sa = SyncStepAction(step.act, sync_touches(step));
@@ -1265,7 +1450,7 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
             FileSoundTarget               made;  // a generated sound: its own new file
             if (!n->sound.source.gen.empty()) {
                 std::string why;
-                if (!GenerateSound(nullptr, n->sound.source.gen, FootstepUseAt(footsteps, rid, e.t).force,
+                if (!GenerateSound(nullptr, n->sound.source.gen, FootstepForce(fact.intensity),
                                    [&] { BusyStep(at, n_events); }, &made.path, &why)) {
                     AddLine(rep, ReportKind::Missing, why, n->uid, guid, e.t);
                     continue;
@@ -1314,6 +1499,12 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
                 [file, n, &s]() { return file && !file->path.empty() ? file->path : PlacedSourcePath(*n, s.variation); },
                 measured_here);
             PlaceRequest  req = RequestFor(item, rid, ev->t, pt, *n, s, file, &placed_data, zone_peaks);
+            req.gain_db = d.gain;
+            if (d.span && !req.pieces.empty()) {
+                req.pieces.resize(1);
+                req.pieces[0].anchor = true;
+                req.pieces[0].from_anchor = req.pieces[0].slice.snap_offset = 0.0;
+            }
             if (home) {
                 req.track = home;
                 req.track_mark = HomeMarkOf(home);
@@ -1345,9 +1536,21 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
                     return t;
                 };
             }
+            // A placed sound's last touches: made to last until the Stop, then stamped with what RAV wrote and what the
+            // Library looked like (13-35), before the user's own edits go back on it.
+            auto finish = [&](const std::vector<MediaItem*>& items) {
+                if (d.span)
+                    for (MediaItem* it : items) {
+                        const uint64_t h = (NodeSalt(rid, ev->t, n->uid) ^ rec.seed) + static_cast<uint64_t>(e.passes[static_cast<size_t>(d.pass)].id);
+                        std::mt19937_64 rng(h);
+                        ApplySpan(it, span_length(d.pass), static_cast<double>(rng() >> 11) * 0x1.0p-53, span_envelope(n->uid, d.pass));
+                    }
+                for (MediaItem* it : items) StampPlaced(it, store, *lib, n->uid, s.variation, d.span);
+            };
             PlaceResult   r;
             if (step.act == SlotAction::Place) {
                 r = PlaceSounds(nullptr, req);
+                if (r.ok) finish(r.items);
             } else {
                 // Replace in place, the user's nudge kept.
                 const SoundPlacement& old = ev->placed[static_cast<size_t>(step.existing.front())];
@@ -1359,89 +1562,27 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
                     PlacedPileAnchor(oi, &anchor, &sync);
                     req.offset_s = NudgeOf(anchor, pt, sync, BlendOffsetMs(L, old.node, layers.role));  // 13-31
                 }
-                // 13-35: a Sync placing a sound again (its variation switched off, its zones re-split, its sync point
-                // moved): its nudge from the record (Keep; Overwrite: none), and its hand edits read before.
-                HandEdit    sync_hand;
-                PlacedWrite sync_first, sync_last;  // the old first / last item (by position): their fade-in / fade-out
-                double      sync_ratio = 1.0;      // the user's own volume change (a ratio), when one could be read
-                bool        sync_has_ratio = false, sync_over = false;
-                if (o.sync) {
-                    sync_over = sync_overwrite(old.item_guid);
-                    req.offset_s = sync_over ? 0.0 : old.offset_s;
-                    double first_pos = 0.0, last_pos = 0.0;
-                    bool   any = false;
-                    for (int i : step.existing) {
-                        const SoundPlacement& pl = ev->placed[static_cast<size_t>(i)];
-                        MediaItem*            oi = FindItemByGuid(pl.item_guid);
-                        PlacedTag             ot;
-                        if (!oi || !ReadPlacedTag(oi, &ot) || !ot.has_wr) continue;
-                        const PlacedWrite now = ReadPlacedWritten(oi);
-                        const HandEdit    h = HandEdits(ot.wr, now, pl.offset_s);
-                        MergeHandEdit(sync_hand, h);
-                        if (h.vol && !sync_has_ratio && ot.wr.vol != 0.0 && std::isfinite(now.vol / ot.wr.vol)) {
-                            sync_ratio = now.vol / ot.wr.vol;
-                            sync_has_ratio = true;
-                        }
-                        const double pos = GetMediaItemInfo_Value(oi, "D_POSITION");
-                        if (!any || pos < first_pos) {
-                            first_pos = pos;
-                            sync_first = now;
-                        }
-                        if (!any || pos >= last_pos) {
-                            last_pos = pos;
-                            sync_last = now;
-                        }
-                        any = true;
-                    }
+                // The user's own edits of it: kept (its nudge too), or not (Overwrite).
+                std::vector<std::pair<MediaItem*, double>> old_items;
+                for (int i : step.existing) {
+                    const SoundPlacement& pl = ev->placed[static_cast<size_t>(i)];
+                    old_items.push_back({FindItemByGuid(pl.item_guid), pl.offset_s});
                 }
-                const int sync_old_var = old.variation;
+                const KeptEdits kept = ReadKeptEdits(old_items);
+                const bool      over = hand_overwrite(old.item_guid);
+                const int       old_var = old.variation;
+                const bool      same_sound = old.node == n->uid && old_var == s.variation;
+                if (o.sync) req.offset_s = old.offset_s;  // 13-35: from the record
+                if (over) req.offset_s = 0.0;
                 r = ReplacePlacement(nullptr, old.item_guid, req);
+                if (r.ok) {
+                    finish(r.items);
+                    if (!over) PutKeptEdits(kept, r.items, same_sound && step.existing.size() == 1 && r.items.size() == 1);
+                }
                 if (o.sync && r.ok) {
-                    for (size_t k = 0; k < r.items.size(); ++k) StampPlaced(r.items[k], store, *lib, n->uid, s.variation);
-                    if (sync_hand.Any() && !sync_over && !r.items.empty()) {  // Keep: the user's volume (relative), fades, length stay
-                        if (sync_hand.vol && sync_has_ratio)
-                            for (MediaItem* it : r.items) SetPlacedVolume(it, GetMediaItemInfo_Value(it, "D_VOL") * sync_ratio);
-                        if (sync_hand.fades) {
-                            MediaItem* first = r.items.front();
-                            MediaItem* last = r.items.front();
-                            for (MediaItem* it : r.items) {
-                                if (GetMediaItemInfo_Value(it, "D_POSITION") < GetMediaItemInfo_Value(first, "D_POSITION")) first = it;
-                                if (GetMediaItemInfo_Value(it, "D_POSITION") >= GetMediaItemInfo_Value(last, "D_POSITION")) last = it;
-                            }
-                            auto put = [](MediaItem* it, const PlacedWrite& w, bool in, bool out) {
-                                FadeApply fa;
-                                fa.set_in = fa.shape_in = in;
-                                fa.set_out = fa.shape_out = out;
-                                fa.in = w.fade_in;
-                                fa.out = w.fade_out;
-                                fa.in_shape = w.in_shape;
-                                fa.out_shape = w.out_shape;
-                                fa.in_dir = w.in_dir;
-                                fa.out_dir = w.out_dir;
-                                PlacedUpdate u;
-                                u.fades = &fa;
-                                u.vol = GetMediaItemInfo_Value(it, "D_VOL");
-                                UpdatePlacedItem(it, u);
-                            };
-                            if (first == last) {
-                                PlacedWrite w = sync_first;
-                                w.fade_out = sync_last.fade_out;
-                                w.out_shape = sync_last.out_shape;
-                                w.out_dir = sync_last.out_dir;
-                                put(first, w, true, true);
-                            } else {
-                                put(first, sync_first, true, false);
-                                put(last, sync_last, false, true);
-                            }
-                        }
-                        // Its length only for one item played again as one item of the same variation.
-                        if (sync_hand.length && sync_old_var == s.variation && step.existing.size() == 1 && r.items.size() == 1 &&
-                            f_set_item_value)
-                            f_set_item_value(r.items[0], "D_LENGTH", sync_first.length);
-                    }
                     if (o.sync->counts) {
-                        ++(sync_old_var != s.variation ? o.sync->counts->redrawn : o.sync->counts->adjusted);
-                        if (sync_hand.Any()) ++(sync_over ? o.sync->counts->overwritten : o.sync->counts->kept);
+                        ++(old_var != s.variation ? o.sync->counts->redrawn : o.sync->counts->adjusted);
+                        if (kept.hand.Any()) ++(over ? o.sync->counts->overwritten : o.sync->counts->kept);
                     }
                     for (int i : step.existing) sync_done.insert(i);
                 }
@@ -1468,8 +1609,6 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
                 for (size_t k = 0; k < r.item_guids.size() && k < r.items.size(); ++k)
                     (*g_items)[GuidKey(r.item_guids[k])] = r.items[k];
             CheckOwners(r.item_guids, guid, rep, n->uid, e.t);
-            if (!o.sync)  // 13-35: what the Library looked like (a Sync stamped them before its kept edits)
-                for (size_t k = 0; k < r.items.size(); ++k) StampPlaced(r.items[k], store, *lib, n->uid, s.variation);
             for (size_t k = 0; k < r.item_guids.size(); ++k) {
                 SoundPlacement p;
                 p.item_guid = r.item_guids[k];
@@ -1867,9 +2006,52 @@ std::vector<MediaItem*> PopulateTargets(const std::vector<MediaItem*>& items)
     return WithPoolMembers(rav);
 }
 
+namespace {
+// Don't ask again: the rule, in the caller's undo point.
+void RememberHandRule(const HandChoice& hand)
+{
+    if (hand.remember) ModifySoundStore(nullptr, nullptr, [&hand](SoundStore& st) { return SetHandEditRule(st, hand.rule); });
+}
+}  // namespace
+
+std::vector<HandEditedSound> HandEditedSounds(const std::vector<MediaItem*>& items)
+{
+    std::vector<HandEditedSound> out;
+    try {
+        std::map<std::string, MediaItem*> by_guid;
+        for (int i = 0, n = CountMediaItems(nullptr); i < n; ++i)
+            if (MediaItem* it = GetMediaItem(nullptr, i)) by_guid[GuidKey(ItemGuidOf(it))] = it;
+        for (MediaItem* owner : ByPosition(PopulateTargets(items))) {
+            MediaItem_Take* anim = RavTakeOf(owner);
+            const char*     owner_name = anim ? GetTakeName(anim) : nullptr;
+            for (const EventSounds& e : ReadItemSounds(owner).events) {
+                std::map<std::string, HandEditedSound> sounds;  // a sound of several items is one row
+                for (const SoundPlacement& p : e.placed) {
+                    const auto hit = by_guid.find(GuidKey(p.item_guid));
+                    PlacedTag  tag;
+                    if (p.own != Ownership::Populated || hit == by_guid.end() || !ReadPlacedTag(hit->second, &tag) || !tag.has_wr) continue;
+                    double anchor = 0.0, sync = 0.0;
+                    PlacedPileAnchor(hit->second, &anchor, &sync);
+                    HandEditedSound& s = sounds[p.node + "|" + std::to_string(std::lround(anchor * 1000.0))];
+                    s.items.push_back(p.item_guid);
+                    MergeHandEdit(s.hand, HandEdits(tag.wr, ReadPlacedWritten(hit->second), p.offset_s));
+                    if (MediaItem_Take* tk = GetActiveTake(hit->second))
+                        if (const char* nm = GetTakeName(tk)) s.name = nm;
+                    s.owner = owner_name ? owner_name : "";
+                    s.t = e.t;
+                }
+                for (const auto& kv : sounds)
+                    if (kv.second.hand.Any()) out.push_back(kv.second);
+            }
+        }
+    } catch (...) {
+    }
+    return out;
+}
+
 SoundReport PopulateItemsCounted(const std::vector<MediaItem*>& items, int* events, PopulateCounts* counts,
                                  bool revive_deleted, const PopulateProgressFn& progress,
-                                 const std::vector<std::string>& only_rids)
+                                 const std::vector<std::string>& only_rids, const HandChoice& hand)
 {
     SoundReport rep;
     if (events) *events = 0;
@@ -1889,6 +2071,8 @@ SoundReport PopulateItemsCounted(const std::vector<MediaItem*>& items, int* even
             o.counts = counts;
             o.revive_deleted = revive_deleted;
             o.rids = only_rids;  // 13-68: only these rules (empty = every rule)
+            o.hand = &hand.overwrite;
+            RememberHandRule(hand);
             std::map<std::string, std::vector<int>> carried;  // 13-68: avoid-repeat across the items
             o.carry = &carried;
             // 13-15: a rule that only inherits its sound (Project / Character) has no id until now: given first,
@@ -2020,7 +2204,7 @@ SoundReport SyncPlacedSounds(const SyncPlacedRequest& request, SyncCounts* count
     return rep;
 }
 
-SoundReport ReshuffleItems(const std::vector<MediaItem*>& items)
+SoundReport ReshuffleItems(const std::vector<MediaItem*>& items, const HandChoice& hand)
 {
     SoundReport rep;
     try {
@@ -2031,7 +2215,9 @@ SoundReport ReshuffleItems(const std::vector<MediaItem*>& items)
             SoundUndoScope undo(nullptr, "RAV: Reshuffle sounds");
             ItemIndexScope index;
             BusyScope      busy("Reshuffling sounds");  // 13-59
+            RememberHandRule(hand);
             PopOpts o;
+            o.hand = &hand.overwrite;
             o.only_populated = true;
             o.regenerate = true;
             o.report_replaced = false;

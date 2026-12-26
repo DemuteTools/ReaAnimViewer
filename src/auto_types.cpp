@@ -635,6 +635,52 @@ constexpr AutoStrengthCuts kStrengthRows[] = {
     {T::Dash, 1.2, 2.0},
 };
 
+// The Intensity scales: from just under the weakest event of the type on the bench clips to just over its strongest
+// (2026-12-26, its STRENGTH block; a type with no event there: its relative's). Step and Land are the ones the generated
+// footsteps were tuned by ear on (Land counts double).
+constexpr AutoIntensityScale kIntensityRows[] = {
+    {T::Step, 0.5, 10.0},
+    {T::LiftOff, 0.4, 10.0},
+    {T::Slide, 0.35, 1.6},
+    {T::Pivot, 15.0, 120.0},
+    {T::Grab, 0.9, 3.0},
+    {T::Release, 1.0, 4.5},
+    {T::HandPivot, 15.0, 120.0},
+    {T::Jump, 0.45, 6.0},
+    {T::Land, 0.25, 5.0},
+    {T::Jolt, 0.9, 5.0},
+    {T::Spin, 45.0, 375.0},
+    {T::Tap, 0.5, 10.0},
+    {T::Drag, 1.0, 2.5},
+    {T::Knee, 0.45, 4.0},
+    {T::Elbow, 0.45, 4.0},
+    {T::Sit, 0.7, 2.5},
+    {T::Fall, 1.0, 6.0},
+    {T::Clap, 1.8, 12.0},
+    {T::HandOnBody, 1.2, 12.0},
+    {T::Kick, 8.0, 22.0},
+    {T::Swing, 6.0, 13.0},
+    {T::Punch, 3.5, 15.0},
+    {T::HeelTap, 0.11, 0.36},
+    {T::ArmJump, 4.0, 9.0},
+    {T::ArmLand, 3.0, 9.5},
+    {T::Slap, 1.0, 9.0},
+    {T::Crouch, 0.55, 3.8},
+    {T::StandUp, 0.6, 3.4},
+    {T::Bend, 65.0, 240.0},
+    {T::Rise, 75.0, 200.0},
+    {T::Dash, 0.95, 3.2},
+};
+constexpr bool IntensityRowsValid()
+{
+    if (sizeof(kIntensityRows) / sizeof(kIntensityRows[0]) != static_cast<size_t>(kAutoTypeCount)) return false;
+    for (int i = 0; i < kAutoTypeCount; ++i)
+        if (static_cast<int>(kIntensityRows[i].type) != i || !(kIntensityRows[i].lo > 0.0) || !(kIntensityRows[i].hi > kIntensityRows[i].lo))
+            return false;
+    return true;
+}
+static_assert(IntensityRowsValid(), "one Intensity scale per type, in enum order");
+
 // ---- Kinds -------------------------------------------------------------------------------------
 // Default colours: left in a cool hue, right in a warm one (the Footsteps presets' blue and orange
 // for steps); a separate toe block a shade lighter than its heel's.
@@ -1182,6 +1228,13 @@ const AutoTypeInfo& AutoTypeRow(AutoType t)
 const AutoKindInfo& AutoKindRow(AutoKind k)
 {
     return kKindRows[RowIndex(static_cast<int>(k), kAutoKindCount)];
+}
+
+double AutoIntensity(AutoType t, double strength)
+{
+    const AutoIntensityScale& s = kIntensityRows[RowIndex(static_cast<int>(t), kAutoTypeCount)];
+    if (!std::isfinite(strength) || strength <= 0.0) return 0.0;
+    return std::clamp(100.0 * std::log(strength / s.lo) / std::log(s.hi / s.lo), 0.0, 100.0);
 }
 
 const AutoStrengthCuts& AutoStrengthRow(AutoType t)

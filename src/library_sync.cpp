@@ -724,6 +724,15 @@ Shown ShowField(const Describe& ds, const std::string& sect, const std::string& 
     } else if (key == "tpl") {
         s.label = "Separate tracks";
         def = "none";
+    } else if (key == "curve") {
+        s.label = "Volume over Intensity";
+    } else if (key == "span") {
+        s.label = "Start to Stop";
+    } else if (key == "driven") {
+        s.label = "Follows Intensity";
+    } else if (key == "cuts") {
+        s.label = "Intensity limits";
+        def = "even";
     } else {
         s.label = key + " changed";
     }
@@ -739,6 +748,11 @@ Shown ShowField(const Describe& ds, const std::string& sect, const std::string& 
             const std::string fi = o.v.substr(0, sl), fo = sl == std::string::npos ? std::string() : o.v.substr(sl + 1);
             return (fi.empty() ? std::string("-") : Num(ToD(fi) * 1000.0)) + "/" + (fo.empty() ? std::string("-") : Num(ToD(fo) * 1000.0));
         }
+        if (key == "curve") {
+            const std::string t = o.has ? PctDecode(o.v) : std::string();
+            return t.empty() ? std::string("off") : std::to_string(1 + std::count(t.begin(), t.end(), ',')) + " points";
+        }
+        if (key == "span" || key == "driven") return std::string(o.has ? "on" : "off");
         if (key == "vol" || key == "offset_ms") return Num(ToD(val(o, def)));
         return val(o, def);
     };
@@ -2552,6 +2566,8 @@ bool ReplaceLibraryFromMerge(SoundStore& store, const std::string& lib_uid, cons
             g->name = mg.name;
             g->default_value = mg.default_value;
             g->rav_owned = mg.rav_owned || g->rav_owned;
+            g->by_intensity = mg.by_intensity;
+            g->cuts = mg.cuts;
             g->kept = mg.kept;
             g->kept_lines = mg.kept_lines;
         }

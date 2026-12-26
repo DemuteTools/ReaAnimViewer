@@ -4,6 +4,7 @@
 
 #include "sound_record.h"
 
+#include "level_curve.h"
 #include "normalize_presets.h"  // kNormModeCount, kNormTargetMin / Max (13-62 review)
 #include "sound_zones.h"       // MigrateLegacyZones (13-62h)
 
@@ -364,11 +365,33 @@ bool SplitRoleMap(const std::string& v, std::vector<RoleValue>* out)
 
 // ---- Store: fields ----------------------------------------------------------------------------
 
+bool ReadCuts(const std::string& v, std::vector<double>* out)
+{
+    std::string text;
+    if (!ReadStr(v, &text)) return false;
+    std::vector<double> cuts;
+    for (size_t at = 0; at <= text.size();) {
+        const size_t e = std::min(text.find(',', at), text.size());
+        double       x = 0.0;
+        if (!ReadNumber(text.substr(at, e - at), &x)) return false;
+        cuts.push_back(x);
+        at = e + 1;
+    }
+    *out = std::move(cuts);
+    return true;
+}
+
 Fields GroupFields(const SwitchGroup& g)
 {
     Fields f = {{"uid", Enc(g.uid)}, {"name", Enc(g.name)}};
     if (!g.default_value.empty()) f.push_back({"default", Enc(g.default_value)});
     if (g.rav_owned) f.push_back({"rav", "1"});  // 13-68 v3
+    if (g.by_intensity) f.push_back({"driven", "intensity"});
+    if (!g.cuts.empty()) {
+        std::string c;
+        for (double x : g.cuts) c += (c.empty() ? "" : ",") + FormatNumber(x);
+        f.push_back({"cuts", Enc(c)});
+    }
     return f;
 }
 
@@ -378,6 +401,11 @@ Got SetGroup(SwitchGroup& g, const std::string& k, const std::string& v)
     if (k == "name") return G(ReadStr(v, &g.name));
     if (k == "default") return G(ReadStr(v, &g.default_value));
     if (k == "rav") return G(ReadFlag(v, &g.rav_owned));
+    if (k == "driven" && v == "intensity") {
+        g.by_intensity = true;
+        return Got::Ok;
+    }
+    if (k == "cuts") return G(ReadCuts(v, &g.cuts));
     return Got::Unknown;
 }
 
@@ -454,6 +482,8 @@ Fields NodeFields(const SoundNode& n)
     if (!n.lands_in.empty()) f.push_back({"lands", Enc(n.lands_in)});
     if (!n.layer_roles.empty()) f.push_back({"roles", JoinEncoded(n.layer_roles)});  // 13-31
     if (n.layer_keep_offset) f.push_back({"koff", "1"});
+    if (n.layer_span) f.push_back({"span", "1"});
+    if (!n.level_curve.empty()) f.push_back({"curve", Enc(LevelCurveText(n.level_curve))});
     if (!n.was_path.empty()) f.push_back({"wpath", Enc(n.was_path)});  // 13-72
     if (!n.was_switch.empty()) f.push_back({"wsw", Enc(n.was_switch)});
     if (!n.was_value.empty()) f.push_back({"wval", Enc(n.was_value)});
@@ -475,6 +505,11 @@ Got SetNode(SoundNode& n, const std::string& k, const std::string& v)
     if (k == "lands") return G(ReadStr(v, &n.lands_in));
     if (k == "roles") return G(SplitDecoded(v, &n.layer_roles));
     if (k == "koff") return G(ReadFlag(v, &n.layer_keep_offset));
+    if (k == "span") return G(ReadFlag(v, &n.layer_span));
+    if (k == "curve") {
+        std::string text;
+        return G(ReadStr(v, &text) && ReadLevelCurve(text, &n.level_curve));
+    }
     if (k == "lvar") return Got::Ok;  // 13-68 v2's linked layers flag, read and dropped (v3: every Blend links)
     if (k == "wpath") return G(ReadStr(v, &n.was_path));
     if (k == "wsw") return G(ReadStr(v, &n.was_switch));
@@ -1726,8 +1761,8 @@ std::string SerializeItemSounds(const ItemSounds& s)
 
 namespace {
 
-// 13-35: the tag's Library prints (`lib`: "node/vol/off/fades/sync/zones/level/on/st" per node (13-35b: st appended), comma separated, then
-// percent-encoded as one value) and what RAV wrote (`wr`: "vol/fin/fis/fid/fout/fos/fod/len").
+// 13-35: the tag's Library prints (`lib`: "node/vol/off/fades/sync/zones/level/on/st[/curve]" per node (13-35b: st appended), comma separated, then
+// percent-encoded as one value) and what RAV wrote (`wr`: "vol/fin/fis/fid/fout/fos/fod/len[/env]").
 std::string Hex32(uint32_t v)
 {
     char buf[16];
@@ -1768,6 +1803,7 @@ std::string TagPrintsText(const std::vector<PlacedTag::NodePrint>& prints)
         if (!out.empty()) out += ',';
         out += p.node + '/' + FormatNumber(p.vol) + '/' + FormatNumber(p.off) + '/' + Hex32(p.fades) + '/' + Hex32(p.sync) +
                '/' + Hex32(p.zones) + '/' + Hex32(p.level) + '/' + (p.on ? "1" : "0") + '/' + Hex32(p.st);
+        if (p.curve) out += '/' + Hex32(p.curve);
     }
     return out;
 }
@@ -1786,6 +1822,7 @@ bool ReadTagPrints(const std::string& text, std::vector<PlacedTag::NodePrint>* o
             p.node = f[0];
             p.on = f[7] == "1";
             if (f.size() >= 9 && !ReadHex32(f[8], &p.st)) return false;  // 13-35b; an older tag: 0 = unknown
+            if (f.size() >= 10 && !ReadHex32(f[9], &p.curve)) return false;
             v.push_back(p);
         }
     *out = std::move(v);
@@ -1795,7 +1832,7 @@ bool ReadTagPrints(const std::string& text, std::vector<PlacedTag::NodePrint>* o
 std::string TagWrittenText(const PlacedTag::Written& w)
 {
     return FormatNumber(w.vol) + '/' + FormatNumber(w.fade_in) + '/' + FmtInt(w.in_shape) + '/' + FormatNumber(w.in_dir) + '/' +
-           FormatNumber(w.fade_out) + '/' + FmtInt(w.out_shape) + '/' + FormatNumber(w.out_dir) + '/' + FormatNumber(w.length);
+           FormatNumber(w.fade_out) + '/' + FmtInt(w.out_shape) + '/' + FormatNumber(w.out_dir) + '/' + FormatNumber(w.length) + (w.has_env ? '/' + Hex32(w.env) : std::string());
 }
 
 bool ReadTagWritten(const std::string& text, PlacedTag::Written* out)
@@ -1806,6 +1843,7 @@ bool ReadTagWritten(const std::string& text, PlacedTag::Written* out)
         !ReadNumber(f[3], &w.in_dir) || !ReadNumber(f[4], &w.fade_out) || !ReadInt(f[5], &w.out_shape) ||
         !ReadNumber(f[6], &w.out_dir) || !ReadNumber(f[7], &w.length))
         return false;
+    if (f.size() >= 9 && !(w.has_env = ReadHex32(f[8], &w.env))) return false;
     *out = w;
     return true;
 }
@@ -1841,6 +1879,7 @@ bool ParsePlacedTag(const std::string& text, PlacedTag* out)
                 std::string txt;
                 return G(ReadStr(v, &txt) && ReadTagPrints(txt, &t.lib));
             }
+            if (k == "span") return G(ReadFlag(v, &t.span));
             if (k == "wr") {
                 std::string txt;
                 return G(t.has_wr = ReadStr(v, &txt) && ReadTagWritten(txt, &t.wr));
@@ -1877,6 +1916,7 @@ std::string SerializePlacedTag(const PlacedTag& t)
         f.push_back({"lib", Enc(TagPrintsText(t.lib))});
     }
     if (t.has_wr) f.push_back({"wr", Enc(TagWrittenText(t.wr))});
+    if (t.span) f.push_back({"span", "1"});
     WriteHeader(out, kPlacedTagMagic, t.version, f, t.kept);
     return out;
 }

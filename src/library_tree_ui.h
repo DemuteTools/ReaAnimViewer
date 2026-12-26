@@ -47,6 +47,8 @@ void SelectLibraryRow(const std::string& lib_uid, const LibraryRow& row);
 void ShowInLibrary(const std::string& lib_uid, const LibraryRow& row);
 // The node of the single selected row ("" = none, an empty value, or several rows).
 std::string LibraryRowNode();
+// The Switch Group row picked in column 1 ("" = none, or one of its values): column 3 shows it until a tree row is picked.
+std::string SelectedGroupUid();
 // 13-43: adds or removes one body part of a library's kit (the Kit... menu, the Roles card's chips), after the
 // frame, one undo point "RAV: Set library kit" with its toast.
 void ToggleLibraryKitPart(const std::string& lib_uid, const std::string& part);

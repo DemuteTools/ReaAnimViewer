@@ -3021,7 +3021,7 @@ void DrawSeparateTracks(const std::string& lib_uid)
 }
 
 // 13-77a: the Tracks section: Lands in, now on every library (the Attached ones keep their sources' tracks).
-// On the root, "Separate tracks for each" too.
+// "Separate tracks for each" is the assignment window's (DrawSeparateTracks).
 void DrawLibraryNodeTracksSection()
 {
     const SoundStore&   store = GetSoundStore(nullptr);
@@ -3114,7 +3114,6 @@ void DrawLibraryNodeTracksSection()
                 });
             }
         }
-        if (is_root) SeparateRow(store, *lib);
     }
     ui::EndSection(sec);
     g_tracks_picks.Run();  // after the widgets: the gesture replaces the store they read

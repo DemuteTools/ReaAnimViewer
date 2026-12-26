@@ -197,6 +197,15 @@ int AutoStrengthLevel(AutoType t, double strength);
 // "Soft", "Medium", "Hard"; "" for 0 or out of range.
 const char* StrengthLevelName(int level);
 
+// Intensity 0..100 (intensity.h) of a strength of type t: 0 at `lo`, 100 at `hi`, by ratio in between (twice as strong is
+// always the same step). One row per AutoType, in enum order.
+struct AutoIntensityScale {
+    AutoType type;
+    double   lo;
+    double   hi;
+};
+double AutoIntensity(AutoType t, double strength);
+
 // The rows, by enum (a value out of range reads the first row).
 const AutoCategoryInfo& AutoCategoryRow(AutoCategory c);
 const AutoTypeInfo&     AutoTypeRow(AutoType t);

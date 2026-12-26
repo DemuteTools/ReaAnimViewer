@@ -892,6 +892,51 @@ void RatedMemoAdd(const SampleKey& key, const std::vector<Block>& blocks, bool l
 
 }  // namespace
 
+bool ItemAutoSignal(MediaItem* item, const ItemRules& rules, const Block& b, std::vector<double>* out, double* rate_hz)
+{
+    out->clear();
+    try {
+        MediaItem_Take* take = item ? RavTakeOf(item) : nullptr;
+        AutoKind        k;
+        char            side;
+        if (!take || !AutoBlockKind(b, &k, &side)) return false;
+        const std::string               path = AnimPathOf(take);
+        AssetFileStamp                  stamp = g.asset_stamp;
+        std::shared_ptr<const CpuAsset> asset = path == g.asset_path && g.asset ? g.asset : AcquireCpuAsset(path, &stamp);
+        if (!asset || asset->animations.empty() || asset->skeleton.bones.empty()) return false;
+        const std::vector<int> role_to_bone = ItemRoleMapping(SkeletonBonesOf(asset->skeleton).names, rules.blocks).builtin;
+        const SampleKey        key = RoleTrackKey(path, stamp, role_to_bone);
+        // The session's tracks and analyses when they are this file's, else the last file's read here (one item asks several times).
+        static SampleKey                 s_key;
+        static std::vector<BoneTrack>    s_tracks;
+        static std::vector<AutoAnalysis> s_cache;
+        const bool                       session = g.have_role_tracks && key == g.role_key;
+        if (!session && (s_tracks.empty() || !(key == s_key))) {
+            s_tracks = SampleRoleTracks(*asset, role_to_bone);
+            s_cache.clear();
+            s_key = key;
+        }
+        std::vector<AutoAnalysis>& cache = session ? g.auto_cache : s_cache;
+        DetectAutoEvents({b}, session ? g.role_tracks : s_tracks, &cache, rules.clip.loop);
+        const PhysicsParams p = AutoPhysicsParams(AutoTypeOfKind(k), b.sens, rules.clip.loop);
+        for (const AutoAnalysis& a : cache) {
+            if (!SameAutoAnalysis(a.params, p)) continue;
+            for (const AutoLane& l : AutoBlockLanes(a, b)) {
+                if (!(l.rate_hz > 0.0)) continue;
+                *rate_hz = l.rate_hz;
+                if (out->size() < l.curve.size()) out->resize(l.curve.size(), 0.0);
+                for (size_t i = 0; i < l.curve.size(); ++i)
+                    if (std::isfinite(l.curve[i])) (*out)[i] = std::max((*out)[i], std::fabs(l.curve[i]));
+            }
+            break;
+        }
+        return !out->empty();
+    } catch (...) {
+        out->clear();
+        return false;
+    }
+}
+
 ItemDetection DetectItem(MediaItem* item)
 {
     ItemDetection out;

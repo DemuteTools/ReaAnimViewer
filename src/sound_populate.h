@@ -72,17 +72,32 @@ struct PopulateCounts {
 // the project.
 // 13-68 (Antho 2026-10-18): `only_rids` (not empty) = only the events of these rules are placed; the other
 // rules' events are left as they are (Attach selected items places one marker type, never the other libraries).
+// What Populate and Reshuffle do with the sounds edited by hand in REAPER (their volume, volume curve, fades, length or
+// place): kept while the sound under them changes, or put back to the Library's settings.
+struct HandChoice {
+    std::map<std::string, bool> overwrite;  // a placed item (GUID, upper case); one not listed follows the project's rule
+    bool                        remember = false;  // Don't ask again: `rule` becomes the project's
+    HandEditRule                rule = HandEditRule::Ask;
+};
+struct HandEditedSound {
+    std::vector<std::string> items;  // its placed items' GUIDs
+    std::string              name, owner;  // its own name, its animation item's
+    double                   t = 0.0;      // its event's clip time
+    HandEdit                 hand;
+};
+// The ones on these animation items (and their linked copies).
+std::vector<HandEditedSound> HandEditedSounds(const std::vector<MediaItem*>& items);
 using PopulateProgressFn = std::function<void(const PopulateProgress&)>;
 SoundReport PopulateItemsCounted(const std::vector<MediaItem*>& items, int* events, PopulateCounts* counts = nullptr,
                                  bool revive_deleted = false, const PopulateProgressFn& progress = nullptr,
-                                 const std::vector<std::string>& only_rids = {});
+                                 const std::vector<std::string>& only_rids = {}, const HandChoice& hand = {});
 // The items Populate acts on: the RAV items of `items` plus every other member of their pools.
 std::vector<MediaItem*> PopulateTargets(const std::vector<MediaItem*>& items);
 // The selected items that are RAV animation items.
 std::vector<MediaItem*> SelectedRavItems();
 // A new seed for the targets, then the populated events re-placed: one undo point
 // "RAV: Reshuffle sounds" (no Replaced lines).
-SoundReport ReshuffleItems(const std::vector<MediaItem*>& items);
+SoundReport ReshuffleItems(const std::vector<MediaItem*>& items, const HandChoice& hand = {});
 // 13-68e v5 (the Attach manager's Reshuffle): only these events (an animation item, a rule id, a clip time) drawn again,
 // as Reshuffle draws them (a new seed for their items, their draws not picked by hand erased, avoid-repeat carried
 // across the items in time order), the other events left as they are: one undo point `undo_desc`. `counts` (optional).

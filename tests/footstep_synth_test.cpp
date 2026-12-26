@@ -51,10 +51,9 @@ int main()
     CHECK(!ParseFootstepModel("", &bad) && bad.materials.empty());
 
     // The force: one scale, harder with the strength, held in the range the model knows.
-    CHECK(FootstepForce(0.0, false) == 0.5 && FootstepForce(NAN, false) == 0.5);
-    CHECK(FootstepForce(0.1, false) == kFootstepMinForce && FootstepForce(50.0, false) == kFootstepMaxForce);
-    CHECK(FootstepForce(1.0, false) < FootstepForce(2.7, false) && FootstepForce(2.7, false) < FootstepForce(8.0, false));
-    CHECK(FootstepForce(3.0, true) > FootstepForce(3.0, false));
+    CHECK(std::fabs(FootstepForce(50.0) - 0.5) < 1e-6 && std::fabs(FootstepForce(NAN) - 0.5) < 1e-6);
+    CHECK(FootstepForce(0.0) == kFootstepMinForce && FootstepForce(100.0) == kFootstepMaxForce);
+    CHECK(FootstepForce(-5.0) == kFootstepMinForce && FootstepForce(20.0) < FootstepForce(80.0));
 
     int  runs = 0;
     auto exact = [&](const float* x, float s, float* clean) {

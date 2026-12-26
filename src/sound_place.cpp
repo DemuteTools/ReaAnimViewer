@@ -58,6 +58,7 @@ using AddTakeToMediaItemFn = MediaItem_Take* (*)(MediaItem* item);
 using PCMSourceCreateFromFileFn = PCM_source* (*)(const char* filename);
 using PCMSourceDestroyFn = void (*)(PCM_source* src);
 using SetMediaItemTakeSourceFn = bool (*)(MediaItem_Take* take, PCM_source* source);
+using ScaleEnvelopeFn = double (*)(int scaling_mode, double val);
 using GetProjectPathExFn = void (*)(ReaProject* proj, char* buf, int buf_sz);
 
 PluginRegisterFn             f_plugin_register = nullptr;
@@ -85,6 +86,7 @@ PCMSourceCreateFromFileFn    f_create_source = nullptr;
 PCMSourceDestroyFn           f_destroy_source = nullptr;
 SetMediaItemTakeSourceFn     f_set_take_source = nullptr;
 GetProjectPathExFn           f_project_path = nullptr;
+ScaleEnvelopeFn              f_from_fader = nullptr;
 
 constexpr const char kMissingFns[] = "a REAPER function is missing";
 
@@ -1069,6 +1071,7 @@ void InitSoundPlace(void* (*get_func)(const char* name))
     f_destroy_source = reinterpret_cast<PCMSourceDestroyFn>(get_func("PCM_Source_Destroy"));
     f_set_take_source = reinterpret_cast<SetMediaItemTakeSourceFn>(get_func("SetMediaItemTake_Source"));
     f_project_path = reinterpret_cast<GetProjectPathExFn>(get_func("GetProjectPathEx"));
+    f_from_fader = reinterpret_cast<ScaleEnvelopeFn>(get_func("ScaleFromEnvelopeMode"));
 
     // E11: the dev action, registered here (no frozen file changes). Release 0.4.0: not without the sounds.
     if (kWithSounds && f_plugin_register && g_test_cmd == 0) {
@@ -1373,7 +1376,60 @@ PlacedTag::Written ReadPlacedWritten(MediaItem* item)
     w.in_dir = GetMediaItemInfo_Value(item, "D_FADEINDIR");
     w.out_dir = GetMediaItemInfo_Value(item, "D_FADEOUTDIR");
     w.length = GetMediaItemInfo_Value(item, "D_LENGTH");
+    w.has_env = true;
+    w.env = EnvelopeHash(ReadPlacedEnvelope(item));
     return w;
+}
+
+namespace {
+// The active take's index, and its rate (a take envelope counts source seconds).
+int ActiveTakeIndex(MediaItem* item, double* rate)
+{
+    MediaItem_Take* take = GetActiveTake(item);
+    *rate = take ? GetMediaItemTakeInfo_Value(take, "D_PLAYRATE") : 1.0;
+    if (!(*rate > 0.0) || !std::isfinite(*rate)) *rate = 1.0;
+    return static_cast<int>(GetMediaItemInfo_Value(item, "I_CURTAKE"));
+}
+}  // namespace
+
+std::vector<EnvPoint> ReadPlacedEnvelope(MediaItem* item)
+{
+    if (!item || !GetActiveTake(item)) return {};
+    double                rate = 1.0;
+    bool                  fader = false;
+    const int             k = ActiveTakeIndex(item, &rate);
+    std::vector<EnvPoint> env = ChunkTakeVolume(ReadChunk(item), k, &fader);
+    if (fader && f_from_fader)
+        for (EnvPoint& p : env) p.amp = f_from_fader(1, p.amp);
+    return StretchEnvelope(std::move(env), 1.0 / rate);
+}
+
+bool WritePlacedEnvelope(MediaItem* item, const std::vector<EnvPoint>& env)
+{
+    if (!item || !f_set_chunk || !GetActiveTake(item)) return false;
+    double      rate = 1.0;
+    const int   k = ActiveTakeIndex(item, &rate);
+    std::string chunk = ReadChunk(item);
+    if (chunk.empty()) return false;
+    return f_set_chunk(item, ChunkWithTakeVolume(chunk, k, StretchEnvelope(env, rate)).c_str(), false);
+}
+
+bool ApplySpan(MediaItem* item, double length, double from, const std::vector<EnvPoint>& env)
+{
+    MediaItem_Take* take = item ? GetActiveTake(item) : nullptr;
+    if (!take || !f_set_chunk || !f_set_item || !f_set_take || !(length > 0.0)) return false;
+    double            rate = 1.0;
+    const int         k = ActiveTakeIndex(item, &rate);
+    const double      part = GetMediaItemInfo_Value(item, "D_LENGTH") * rate;  // what it plays of its source (s)
+    const std::string looped = ChunkWithLoopedPart(ReadChunk(item), k, GetMediaItemTakeInfo_Value(take, "D_STARTOFFS"), part);
+    if (looped.empty() || !f_set_chunk(item, ChunkWithTakeVolume(looped, k, StretchEnvelope(env, rate)).c_str(), false)) return false;
+    take = GetActiveTake(item);
+    if (!take) return false;
+    f_set_take(take, "D_STARTOFFS", std::clamp(from, 0.0, 1.0) * part);
+    f_set_item(item, "B_LOOPSRC", 1.0);
+    f_set_item(item, "D_LENGTH", length);
+    f_set_item(item, "D_SNAPOFFSET", 0.0);
+    return true;
 }
 
 void SetPlacedPosition(MediaItem* item, double pos)

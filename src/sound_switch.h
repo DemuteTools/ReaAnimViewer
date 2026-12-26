@@ -19,6 +19,9 @@ struct ValueLayers {
     std::vector<ValueSet> item;
     std::vector<ValueSet> rule;
     std::vector<ValueSet> event;
+    double                intensity = -1.0;  // the event's Intensity (0..100, intensity.h); < 0 = none: nothing follows it
+    bool                  has_stop = false;  // a Start whose Stop is known: its "Start to Stop" layers last until it
+    bool                  at_stop = false;   // the Stop itself: those layers are silent
     std::string           role;  // 13-23 (D1): the event's side-free role key ("" = none: the whole variation)
 };
 
@@ -49,7 +52,8 @@ struct ResolveHooks {
 struct ResolvedSound {
     std::string node;             // the Sound node
     double      offset_ms = 0.0;  // Blend offsets summed down the path
-    double      gain_db = 0.0;    // volumes summed down the path
+    double      gain_db = 0.0;    // volumes summed down the path (and their Intensity curves, `span` aside)
+    bool        span = false;     // it lasts until the event's Stop: its curves become an envelope (PathLevelDb)
     int         variation = -1;
     bool        missing = false;
     std::string part_value;       // 13-23 (D3): the part it plays (value uid, "" = the whole variation)
@@ -76,6 +80,8 @@ std::string RolelessBlendNote(const std::string& blend_name);
 
 // Where a value came from (EffectiveValue's `from`).
 enum class ValueFrom { Default, Item, Rule, Event };
+// A Switch whose group follows Intensity plays, when no layer sets it, the value of the event's Intensity (its own default
+// only when that value has no sound).
 
 // 13-23 (D3): each Sound reached gets its part (ResolvedSound::part_value): when the Sound is divided,
 // the value its role map (its own, else its divide group's) gives `layers.role`; else "" (the whole

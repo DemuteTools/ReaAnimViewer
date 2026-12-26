@@ -34,21 +34,35 @@ constexpr const char* kParameter = "Built-in Parameter";
 
 PickedGestures g_picks;
 
+// The toast of the last gesture, shown once its undo point is written (its Undo is that one's).
+struct WaitingToast {
+    std::string text, desc;
+};
+WaitingToast g_toast;
+
 void Gesture(const std::string& name, std::function<bool(SoundStore&)> edit, const std::string& toast)
 {
     g_picks.Pick([name, edit, toast]() {
         const std::string desc = "RAV: " + name;
-        if (ModifySoundStore(nullptr, desc.c_str(), edit)) ShowLibraryToast(toast, true, desc);
+        if (ModifySoundStoreAtOnce(desc, edit)) g_toast = {toast, desc};
     });
 }
 
-void SetCurve(const std::string& lib_uid, const std::string& uid, const std::vector<LevelPoint>& curve, const std::string& toast)
+const std::vector<LevelPoint>& CurveOf(const SoundNode& n, IntensityCurve which)
 {
-    Gesture("Volume curve", [lib_uid, uid, curve](SoundStore& s) {
+    return which == IntensityCurve::Transient ? n.transient_curve : n.level_curve;
+}
+
+const char* NameOf(IntensityCurve which) { return which == IntensityCurve::Transient ? "Transient" : "Volume"; }
+
+void SetCurve(const std::string& lib_uid, const std::string& uid, IntensityCurve which, const std::vector<LevelPoint>& curve,
+              const std::string& toast)
+{
+    Gesture(std::string(NameOf(which)) + " curve", [lib_uid, uid, which, curve](SoundStore& s) {
         SoundLibrary* l = FindLibrary(s, lib_uid);
         SoundNode*    n = l ? FindNode(*l, uid) : nullptr;
-        if (!n || n->level_curve == curve) return false;
-        n->level_curve = curve;
+        if (!n || CurveOf(*n, which) == curve) return false;
+        (which == IntensityCurve::Transient ? n->transient_curve : n->level_curve) = curve;
         return true;
     }, toast);
 }
@@ -60,7 +74,7 @@ struct CurveEdit {
     int                     drag = -1;
     int                     seg = 0;  // the segment whose shape the buttons set
 };
-CurveEdit g_curve;
+CurveEdit g_curves[2];  // by IntensityCurve
 
 // The limit of a Switch Group being dragged.
 struct CutEdit {
@@ -82,8 +96,10 @@ void AxisLabels(ImDrawList* dl, float x0, float x1, float y)
     }
 }
 
-void CurveCanvas(const SoundLibrary& lib, const SoundNode& n)
+void CurveCanvas(const SoundLibrary& lib, const SoundNode& n, IntensityCurve which)
 {
+    const std::vector<LevelPoint>& stored = CurveOf(n, which);
+    const std::string              name = NameOf(which);
     ImDrawList*  dl = ImGui::GetWindowDrawList();
     const float  h = ui::Dp(170.0f), w = std::max(ui::Dp(120.0f), ImGui::GetContentRegionAvail().x);
     const ImVec2 p = ImGui::GetCursorScreenPos();
@@ -96,8 +112,8 @@ void CurveCanvas(const SoundLibrary& lib, const SoundNode& n)
     const ImVec2  m = ImGui::GetIO().MousePos;
     const double  mx = std::clamp((m.x - x0) / std::max(1.0f, x1 - x0), 0.0f, 1.0f) * 100.0;
     const double  my = std::clamp(kCurveMaxDb - (m.y - y0) / std::max(1.0f, y1 - y0) * (kCurveMaxDb - kCurveMinDb), kCurveMinDb, kCurveMaxDb);
-    CurveEdit&    c = g_curve;
-    if (c.drag < 0) c.pts = n.level_curve;  // as stored, unless a point is held
+    CurveEdit&    c = g_curves[static_cast<int>(which)];
+    if (c.drag < 0) c.pts = stored;  // as stored, unless a point is held
     c.seg = std::clamp(c.seg, 0, static_cast<int>(c.pts.size()) - 2);
     int at = -1;
     if (hot || c.drag >= 0)
@@ -110,7 +126,7 @@ void CurveCanvas(const SoundLibrary& lib, const SoundNode& n)
         std::vector<LevelPoint> pts = c.pts;
         if (mx > pts[static_cast<size_t>(over)].x + 0.5 && mx < pts[static_cast<size_t>(over) + 1].x - 0.5) {
             pts.insert(pts.begin() + over + 1, LevelPoint{std::round(mx * 10.0) / 10.0, std::round(my * 10.0) / 10.0, pts[static_cast<size_t>(over)].shape});
-            SetCurve(lib.uid, n.uid, pts, "Point added to the volume curve");
+            SetCurve(lib.uid, n.uid, which, pts, name + " curve: point added");
         }
     } else if (hot && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         if (at >= 0) c.drag = at;
@@ -118,7 +134,7 @@ void CurveCanvas(const SoundLibrary& lib, const SoundNode& n)
     } else if (hot && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && at > 0 && at < last) {
         std::vector<LevelPoint> pts = c.pts;
         pts.erase(pts.begin() + at);
-        SetCurve(lib.uid, n.uid, pts, "Point removed from the volume curve");
+        SetCurve(lib.uid, n.uid, which, pts, name + " curve: point removed");
     }
     if (c.drag >= 0 && c.drag <= last) {
         LevelPoint& q = c.pts[static_cast<size_t>(c.drag)];
@@ -129,10 +145,10 @@ void CurveCanvas(const SoundLibrary& lib, const SoundNode& n)
         }
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
             c.drag = -1;
-            c.pts = n.level_curve;
+            c.pts = stored;
         } else if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
             c.drag = -1;
-            if (c.pts != n.level_curve) SetCurve(lib.uid, n.uid, c.pts, "Volume curve changed");
+            if (c.pts != stored) SetCurve(lib.uid, n.uid, which, c.pts, name + " curve changed");
         }
     } else {
         c.drag = -1;
@@ -267,40 +283,49 @@ void CutCanvas(const SwitchGroup& g)
 
 float IntensityButtonWidth() { return ui::TextWidth(kParameter) + ui::Dp(16.0f); }
 
-void DrawIntensityButton(const SoundLibrary& lib, const SoundNode& n)
+void DrawIntensityButton(const SoundLibrary& lib, const SoundNode& n, IntensityCurve which)
 {
-    const bool on = !n.level_curve.empty();
+    const bool        on = !CurveOf(n, which).empty();
+    const std::string name = which == IntensityCurve::Transient ? "transient" : "volume";
+    ImGui::PushID(name.c_str());
     if (ui::ChipButton(kParameter, ImVec2(0.0f, 0.0f), on))
-        SetCurve(lib.uid, n.uid, on ? std::vector<LevelPoint>() : NewLevelCurve(),
-                 on ? "The volume no longer follows Intensity" : "The volume follows each event's Intensity");
-    ui::ItemTipText(on ? "This volume follows Intensity: how strong each event's own movement is. Click to stop"
-                       : "Make this volume follow Intensity: how strong each event's own movement is (the foot of a step, the hand "
-                         "of a swing)");
+        SetCurve(lib.uid, n.uid, which, on ? std::vector<LevelPoint>() : NewLevelCurve(),
+                 on ? "The " + name + " no longer follows Intensity" : "The " + name + " follows each event's Intensity");
+    ImGui::PopID();
+    ui::ItemTipText((on ? "This " + name + " follows Intensity: how strong each event's own movement is. Click to stop"
+                        : "Make this " + name + " follow Intensity: how strong each event's own movement is (the foot of a step, the "
+                          "hand of a swing)")
+                        .c_str());
 }
 
-void DrawIntensityCurve(const SoundLibrary& lib, const SoundNode& n)
+void DrawIntensityCurve(const SoundLibrary& lib, const SoundNode& n, IntensityCurve which)
 {
-    if (n.level_curve.size() < 2) return;
-    if (g_curve.uid != n.uid) {
-        g_curve = CurveEdit();
-        g_curve.uid = n.uid;
+    const std::vector<LevelPoint>& curve = CurveOf(n, which);
+    if (curve.size() < 2) return;
+    CurveEdit& c = g_curves[static_cast<int>(which)];
+    if (c.uid != n.uid) {
+        c = CurveEdit();
+        c.uid = n.uid;
     }
     ui::SectionOpts opts;
     opts.foldable = false;
-    ui::Section sec;
-    if (ui::BeginSection(sec, "Volume follows Intensity", opts)) {
+    ui::Section       sec;
+    const std::string title = std::string(NameOf(which)) + " follows Intensity";
+    if (ui::BeginSection(sec, title.c_str(), opts)) {
         const char* labels[kCurveShapeCount];
         for (int i = 0; i < kCurveShapeCount; ++i) labels[i] = CurveShapeName(static_cast<CurveShape>(i));
-        g_curve.seg = std::clamp(g_curve.seg, 0, static_cast<int>(n.level_curve.size()) - 2);
-        int shape = static_cast<int>(n.level_curve[static_cast<size_t>(g_curve.seg)].shape);
+        c.seg = std::clamp(c.seg, 0, static_cast<int>(curve.size()) - 2);
+        int shape = static_cast<int>(curve[static_cast<size_t>(c.seg)].shape);
         if (ui::Segmented("##shape", labels, kCurveShapeCount, &shape)) {
-            std::vector<LevelPoint> pts = n.level_curve;
-            pts[static_cast<size_t>(g_curve.seg)].shape = static_cast<CurveShape>(shape);
-            SetCurve(lib.uid, n.uid, pts, std::string("Curve segment: ") + labels[shape]);
+            std::vector<LevelPoint> pts = curve;
+            pts[static_cast<size_t>(c.seg)].shape = static_cast<CurveShape>(shape);
+            SetCurve(lib.uid, n.uid, which, pts, std::string("Curve segment: ") + labels[shape]);
         }
         ui::ItemTipText("The shape of the segment lit on the curve: click another one to pick it");
-        CurveCanvas(lib, n);
-        ui::SubText("Drag a point. Double-click adds one, right-click removes it. The curve adds to the volume above.");
+        CurveCanvas(lib, n, which);
+        ui::SubText(which == IntensityCurve::Transient
+                        ? "Drag a point. Double-click adds one, right-click removes it. The curve adds to the transient above."
+                        : "Drag a point. Double-click adds one, right-click removes it. The curve adds to the volume above.");
     }
     ui::EndSection(sec);
 }
@@ -357,7 +382,13 @@ bool DrawSwitchGroupPanel()
     return true;
 }
 
-void RunIntensityGestures() { g_picks.Run(); }
+void RunIntensityGestures()
+{
+    g_picks.Run();
+    if (g_toast.text.empty() || UndoWaiting()) return;
+    ShowLibraryToast(g_toast.text, true, g_toast.desc);
+    g_toast = {};
+}
 
 }  // namespace rav
 

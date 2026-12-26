@@ -7,6 +7,7 @@
 
 #ifdef _WIN32
 
+#include <chrono>
 #include <cstring>
 #include <exception>
 #include <map>
@@ -68,6 +69,14 @@ ReaProject* LoadSaveProject()
     ReaProject* p = f_project_in_load_save ? f_project_in_load_save() : nullptr;
     return ProjectOrCurrent(p);
 }
+
+struct WaitingUndo {
+    ReaProject*                           proj = nullptr;
+    std::string                           desc;
+    int                                   frames = 0;  // started since
+    std::chrono::steady_clock::time_point at;
+};
+std::vector<WaitingUndo> g_waiting;  // the undo points of ModifySoundStoreAtOnce not written yet
 
 void UndoPoint(ReaProject* proj, const char* desc, int states)
 {
@@ -238,6 +247,7 @@ void InitSoundProject(reaper_plugin_info_t* rec)
 
 void QuitSoundProject()
 {
+    g_waiting.clear();
     if (g_register && g_pcreg_on) g_register("-projectconfig", &g_pcreg);
     g_pcreg_on = false;
     g_stores.clear();
@@ -303,6 +313,41 @@ bool ModifySoundStore(ReaProject* proj, const char* undo_desc, const std::functi
     } catch (...) {
         return false;
     }
+}
+
+namespace {
+void WriteAllWaitingUndo()
+{
+    std::vector<WaitingUndo> now;
+    now.swap(g_waiting);
+    for (const WaitingUndo& w : now) {
+        if (w.proj != ProjectOrCurrent(nullptr)) continue;  // another project since: nothing of it to undo here
+        UndoPoint(w.proj, w.desc.c_str(), UNDO_STATE_MISCCFG);
+    }
+}
+}  // namespace
+
+bool ModifySoundStoreAtOnce(const std::string& undo_desc, const std::function<bool(SoundStore&)>& edit)
+{
+    WriteAllWaitingUndo();  // one undo point per edit
+    if (!ModifySoundStore(nullptr, nullptr, edit)) return false;
+    WaitingUndo w;
+    w.proj = ProjectOrCurrent(nullptr);
+    w.desc = undo_desc;
+    w.at = std::chrono::steady_clock::now();
+    g_waiting.push_back(std::move(w));
+    return true;
+}
+
+bool UndoWaiting() { return !g_waiting.empty(); }
+
+void WriteWaitingUndo(bool frame)
+{
+    if (g_waiting.empty() || wd::MainDepth() > 0) return;
+    // The frame after the edit draws it: written at the start of the one after. No frame comes (RAV hidden): the timer writes it.
+    if (frame && ++g_waiting.front().frames < 2) return;
+    if (!frame && std::chrono::steady_clock::now() - g_waiting.front().at < std::chrono::milliseconds(250)) return;
+    WriteAllWaitingUndo();
 }
 
 ItemSounds ReadItemSounds(MediaItem* item)

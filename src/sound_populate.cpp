@@ -601,6 +601,16 @@ const EventFacts& FactsAt(const std::vector<EventFacts>& events, const std::stri
     return none;
 }
 
+// The name of the file an item plays ("" = none).
+std::string ItemFileName(MediaItem* item)
+{
+    MediaItem_Take* take = item ? GetActiveTake(item) : nullptr;
+    PCM_source*     src = take ? GetMediaItemTake_Source(take) : nullptr;
+    const char*     fn = src ? src->GetFileName() : nullptr;
+    const std::string path = fn ? fn : "";
+    return path.substr(path.find_last_of("/\\") + 1);
+}
+
 // How a placed sound's own edits in REAPER are met when it is placed again: read off its old items, put on the new ones.
 struct KeptEdits {
     HandEdit              hand;
@@ -1342,9 +1352,17 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
             }
         };
         for (SlotStep step : o.fill_passes ? PlanPassFill(desired, existing) : PlanEventSlots(desired, existing)) {
-            if (o.regenerate && step.act == SlotAction::Keep) {
+            uint32_t gen_seed = 0;  // a generated step made again as another version of itself, not as another step
+            if (step.act == SlotAction::Keep && !o.fill_passes) {
                 const SoundNode* kept = FindNode(*lib, desired[static_cast<size_t>(step.desired)].node);
-                if (kept && !kept->sound.source.gen.empty()) step.act = SlotAction::SetVariation;
+                if (kept && !kept->sound.source.gen.empty()) {
+                    bool same = true;  // a file RAV did not name (glued, rendered by the user) stays
+                    if (!o.regenerate && !step.existing.empty())
+                        ReadFootstepFileName(ItemFileName(FindItemByGuid(ev->placed[static_cast<size_t>(step.existing.front())].item_guid)),
+                                             kept->sound.source.gen, FootstepForce(fact.intensity), TransientDb(*kept, fact.intensity), &same,
+                                             &gen_seed);
+                    if (o.regenerate || !same) step.act = SlotAction::SetVariation;
+                }
             }
             if (step.act == SlotAction::Keep && !o.fill_passes) {
                 // Placed again with the same draw: a movement whose length or curve is no longer what RAV wrote (a Sync:
@@ -1450,7 +1468,7 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
             FileSoundTarget               made;  // a generated sound: its own new file
             if (!n->sound.source.gen.empty()) {
                 std::string why;
-                if (!GenerateSound(nullptr, n->sound.source.gen, FootstepForce(fact.intensity),
+                if (!GenerateSound(nullptr, n->sound.source.gen, FootstepForce(fact.intensity), TransientDb(*n, fact.intensity), gen_seed,
                                    [&] { BusyStep(at, n_events); }, &made.path, &why)) {
                     AddLine(rep, ReportKind::Missing, why, n->uid, guid, e.t);
                     continue;

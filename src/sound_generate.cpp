@@ -12,7 +12,6 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -209,8 +208,8 @@ std::string GeneratedExamplePath(const std::string& gen)
     return (ModelFolder() / fs::u8path(gen + ".wav")).u8string();
 }
 
-bool GenerateSound(ReaProject* proj, const std::string& gen, double force, const std::function<void()>& tick, std::string* path,
-                   std::string* why)
+bool GenerateSound(ReaProject* proj, const std::string& gen, double force, double transient_db, uint32_t seed,
+                   const std::function<void()>& tick, std::string* path, std::string* why)
 {
     static unsigned long long stopped = 0;  // the gesture the user stopped (Esc)
     std::string               none;
@@ -227,8 +226,7 @@ bool GenerateSound(ReaProject* proj, const std::string& gen, double force, const
     }
     std::vector<float> which(g_net.model.materials.size(), 0.0f), sound;
     which[static_cast<size_t>(material)] = 1.0f;
-    std::random_device rd;
-    const uint64_t     seed = (static_cast<uint64_t>(rd()) << 32) ^ rd();
+    while (seed == 0) seed = std::random_device{}();
     why->clear();
     const bool made = MakeFootstep(
         g_net.model, material, force, FootstepNoise(seed),
@@ -250,9 +248,8 @@ bool GenerateSound(ReaProject* proj, const std::string& gen, double force, const
         if (media.empty()) throw std::runtime_error("no media folder");
         const fs::path dir = fs::u8path(media);
         fs::create_directories(dir);
-        char name[64];
-        std::snprintf(name, sizeof name, "_%03d_%08x.wav", static_cast<int>(force * 100.0 + 0.5), static_cast<unsigned>(seed));
-        const fs::path    file = dir / fs::u8path("Footstep_" + gen + name);
+        ShapeTransient(&sound, transient_db);
+        const fs::path    file = dir / fs::u8path(FootstepFileName(gen, force, transient_db, seed));
         const std::string bytes = FootstepWav(sound);
         std::ofstream     out(file, std::ios::binary | std::ios::trunc);
         out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));

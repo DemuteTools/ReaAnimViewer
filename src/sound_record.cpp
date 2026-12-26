@@ -484,6 +484,8 @@ Fields NodeFields(const SoundNode& n)
     if (n.layer_keep_offset) f.push_back({"koff", "1"});
     if (n.layer_span) f.push_back({"span", "1"});
     if (!n.level_curve.empty()) f.push_back({"curve", Enc(LevelCurveText(n.level_curve))});
+    if (n.transient_db != 0.0) f.push_back({"transient", FormatNumber(n.transient_db)});
+    if (!n.transient_curve.empty()) f.push_back({"tcurve", Enc(LevelCurveText(n.transient_curve))});
     if (!n.was_path.empty()) f.push_back({"wpath", Enc(n.was_path)});  // 13-72
     if (!n.was_switch.empty()) f.push_back({"wsw", Enc(n.was_switch)});
     if (!n.was_value.empty()) f.push_back({"wval", Enc(n.was_value)});
@@ -506,9 +508,10 @@ Got SetNode(SoundNode& n, const std::string& k, const std::string& v)
     if (k == "roles") return G(SplitDecoded(v, &n.layer_roles));
     if (k == "koff") return G(ReadFlag(v, &n.layer_keep_offset));
     if (k == "span") return G(ReadFlag(v, &n.layer_span));
-    if (k == "curve") {
+    if (k == "transient") return G(ReadNumber(v, &n.transient_db));
+    if (k == "curve" || k == "tcurve") {
         std::string text;
-        return G(ReadStr(v, &text) && ReadLevelCurve(text, &n.level_curve));
+        return G(ReadStr(v, &text) && ReadLevelCurve(text, k == "curve" ? &n.level_curve : &n.transient_curve));
     }
     if (k == "lvar") return Got::Ok;  // 13-68 v2's linked layers flag, read and dropped (v3: every Blend links)
     if (k == "wpath") return G(ReadStr(v, &n.was_path));

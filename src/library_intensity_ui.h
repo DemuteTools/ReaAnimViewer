@@ -13,12 +13,15 @@
 
 namespace rav {
 
+// What follows Intensity by a curve: a node's volume, or a generated sound's transient.
+enum class IntensityCurve { Volume, Transient };
+
 // The width of the "Built-in Parameter" button, for the room left to what is before it.
 float IntensityButtonWidth();
-// The button beside a volume: its curve on or off.
-void DrawIntensityButton(const SoundLibrary& lib, const SoundNode& n);
-// The curve of a volume that follows Intensity (nothing for another).
-void DrawIntensityCurve(const SoundLibrary& lib, const SoundNode& n);
+// The button beside a value: its curve on or off.
+void DrawIntensityButton(const SoundLibrary& lib, const SoundNode& n, IntensityCurve which);
+// The curve of a value that follows Intensity (nothing for another).
+void DrawIntensityCurve(const SoundLibrary& lib, const SoundNode& n, IntensityCurve which);
 // The picked Switch Group's panel. False when no group is picked: the node's panel is drawn.
 bool DrawSwitchGroupPanel();
 // Runs what was picked above, once the panel is drawn (a gesture replaces the store it read).

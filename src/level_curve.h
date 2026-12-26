@@ -60,6 +60,9 @@ inline double LevelDb(const std::vector<LevelPoint>& c, double intensity)
     return c.back().db;
 }
 
+// The dB of a generated sound's transient at an Intensity.
+inline double TransientDb(const SoundNode& n, double intensity) { return n.transient_db + LevelDb(n.transient_curve, intensity); }
+
 // The curves of a node and its parents at an Intensity, summed as their volumes are.
 inline double PathLevelDb(const SoundLibrary& lib, const std::string& node, double intensity)
 {

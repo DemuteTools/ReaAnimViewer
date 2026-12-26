@@ -5687,22 +5687,34 @@ void DrawTypeRows(const SoundStore& store, const SoundLibrary& lib, const SoundN
 }
 
 // 13-7b (audit C4.5 / C5.2): Volume as a plain row (no card): the muted label, the fader, its dB.
-void DrawVolume(const SoundLibrary& lib, const SoundNode& n)
+// A row of dB that can follow Intensity: the label, its fader, "Built-in Parameter" and, when on, its curve.
+void IntensityRow(const SoundLibrary& lib, const SoundNode& n, IntensityCurve which, const char* label, const char* tip)
 {
-    ui::LabelRow("Volume", ui::Dp(120.0f));
-    double      v = 0.0;
-    const float gap = ImGui::GetStyle().ItemSpacing.x, bw = IntensityButtonWidth();
-    const float fader = ImGui::GetContentRegionAvail().x - ui::NumberFieldWidth(ui::Dp(56.0f), "dB") - bw - 3.0f * gap;
-    const bool  beside = fader >= ui::Dp(60.0f);
-    if (VolumeControl("##vol", lib.uid, n.uid, n.volume_db, &v, beside ? fader : 1e9f))
-        EditNode("Volume", lib.uid, n.uid, [v](SoundNode& x) {
-            x.volume_db = v;
+    ui::LabelRow(label, ui::Dp(120.0f));
+    if (tip) ui::ItemTipText(tip);
+    const bool   vol = which == IntensityCurve::Volume;
+    double       v = 0.0;
+    const float  gap = ImGui::GetStyle().ItemSpacing.x, bw = IntensityButtonWidth();
+    const float  fader = ImGui::GetContentRegionAvail().x - ui::NumberFieldWidth(ui::Dp(56.0f), "dB") - bw - 3.0f * gap;
+    const bool   beside = fader >= ui::Dp(60.0f);
+    if (VolumeControl(vol ? "##vol" : "##transient", lib.uid, vol ? n.uid : n.uid + "|transient", vol ? n.volume_db : n.transient_db, &v,
+                      beside ? fader : 1e9f))
+        EditNode(label, lib.uid, n.uid, [v, vol](SoundNode& x) {
+            (vol ? x.volume_db : x.transient_db) = v;
             return true;
         });
     if (beside) ImGui::SameLine();
     else ui::LabelRow("", bw);
-    DrawIntensityButton(lib, n);
-    DrawIntensityCurve(lib, n);
+    DrawIntensityButton(lib, n, which);
+    DrawIntensityCurve(lib, n, which);
+}
+
+void DrawVolume(const SoundLibrary& lib, const SoundNode& n)
+{
+    IntensityRow(lib, n, IntensityCurve::Volume, "Volume", nullptr);
+    if (!StoreReplaced() && n.type == SoundNodeType::Sound && !n.sound.source.gen.empty())
+        IntensityRow(lib, n, IntensityCurve::Transient, "Transient",
+                     "The hit of each generated step, louder or quieter than its body. Populate makes the same steps again with it");
 }
 
 // The Mix label of a child: under a Switch, the value(s) it plays for, then its own name.

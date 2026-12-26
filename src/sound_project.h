@@ -56,6 +56,12 @@ void SweepRetiredSoundStores();
 // dirty and, with a non-null `undo_desc`, records one undo point; null = no undo point (inside a
 // caller's SoundUndoScope). False when nothing changed.
 bool ModifySoundStore(ReaProject* proj, const char* undo_desc, const std::function<bool(SoundStore&)>& edit);
+// The same edit without a wait: the store changes now, and its undo point is written once the window has shown it (REAPER
+// writes the project's whole settings for one, a few tenths of a second in a large project).
+bool ModifySoundStoreAtOnce(const std::string& undo_desc, const std::function<bool(SoundStore&)>& edit);
+bool UndoWaiting();
+// Writes the undo points waiting: called at the start of a viewer frame (`frame`) and of a REAPER timer tick.
+void WriteWaitingUndo(bool frame);
 // The animation item's sound state (empty when none or unreadable).
 ItemSounds ReadItemSounds(MediaItem* item);
 // Same contract as ModifySoundStore, for the item's P_EXT:RAV_SOUNDS (UNDO_STATE_ITEMS). An empty

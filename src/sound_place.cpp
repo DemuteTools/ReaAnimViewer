@@ -58,6 +58,7 @@ using AddTakeToMediaItemFn = MediaItem_Take* (*)(MediaItem* item);
 using PCMSourceCreateFromFileFn = PCM_source* (*)(const char* filename);
 using PCMSourceDestroyFn = void (*)(PCM_source* src);
 using SetMediaItemTakeSourceFn = bool (*)(MediaItem_Take* take, PCM_source* source);
+using TakeEnvelopeFn = TrackEnvelope* (*)(MediaItem_Take* take, const char* name);
 using ScaleEnvelopeFn = double (*)(int scaling_mode, double val);
 using GetProjectPathExFn = void (*)(ReaProject* proj, char* buf, int buf_sz);
 
@@ -87,6 +88,7 @@ PCMSourceDestroyFn           f_destroy_source = nullptr;
 SetMediaItemTakeSourceFn     f_set_take_source = nullptr;
 GetProjectPathExFn           f_project_path = nullptr;
 ScaleEnvelopeFn              f_from_fader = nullptr;
+TakeEnvelopeFn               f_take_envelope = nullptr;
 
 constexpr const char kMissingFns[] = "a REAPER function is missing";
 
@@ -1071,6 +1073,7 @@ void InitSoundPlace(void* (*get_func)(const char* name))
     f_destroy_source = reinterpret_cast<PCMSourceDestroyFn>(get_func("PCM_Source_Destroy"));
     f_set_take_source = reinterpret_cast<SetMediaItemTakeSourceFn>(get_func("SetMediaItemTake_Source"));
     f_project_path = reinterpret_cast<GetProjectPathExFn>(get_func("GetProjectPathEx"));
+    f_take_envelope = reinterpret_cast<TakeEnvelopeFn>(get_func("GetTakeEnvelopeByName"));
     f_from_fader = reinterpret_cast<ScaleEnvelopeFn>(get_func("ScaleFromEnvelopeMode"));
 
     // E11: the dev action, registered here (no frozen file changes). Release 0.4.0: not without the sounds.
@@ -1395,6 +1398,7 @@ int ActiveTakeIndex(MediaItem* item, double* rate)
 std::vector<EnvPoint> ReadPlacedEnvelope(MediaItem* item)
 {
     if (!item || !GetActiveTake(item)) return {};
+    if (f_take_envelope && !f_take_envelope(GetActiveTake(item), "Volume")) return {};  // the usual case: no chunk to read
     double                rate = 1.0;
     bool                  fader = false;
     const int             k = ActiveTakeIndex(item, &rate);

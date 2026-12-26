@@ -40,6 +40,16 @@ std::vector<float> FootstepNoise(uint64_t seed);
 bool MakeFootstep(const FootstepModel& m, int material, double force, const std::vector<float>& noise,
                   const FootstepDenoise& denoise, const std::function<bool()>& tick, std::vector<float>* out);
 
+// Its transient `db` louder (> 0) or quieter (< 0), the body of the step as it is. It is never brought under that body, so a
+// large cut gives a step without a transient, not a hole.
+void ShapeTransient(std::vector<float>* x, double db);
+
+// A generated sound's file name says how it was made, so Populate knows the steps to make again (and makes the same ones, by
+// their seed): "Footstep_hollow_047_1a2b3c4d.wav", with the transient's dB when it was changed ("..._047_-6.5dB_1a2b3c4d.wav").
+std::string FootstepFileName(const std::string& gen, double force, double transient_db, uint32_t seed);
+// False for a name that is not one of `gen`'s. `same`: made with this force and transient.
+bool ReadFootstepFileName(const std::string& name, const std::string& gen, double force, double transient_db, bool* same, uint32_t* seed);
+
 // A mono 24-bit WAV file's bytes.
 std::string FootstepWav(const std::vector<float>& x);
 

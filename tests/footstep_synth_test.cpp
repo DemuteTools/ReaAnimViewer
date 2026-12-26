@@ -81,6 +81,46 @@ int main()
     CHECK(!MakeFootstep(m, 2, 0.5, FootstepNoise(1), exact, nullptr, &soft));
     CHECK(!MakeFootstep(m, 0, 0.5, std::vector<float>(10), exact, nullptr, &soft));
 
+    // The transient: a hit then a quiet body. The hit goes down by what is asked, never under the body, which stays.
+    std::vector<float> step(kFootstepSamples, 0.0f);
+    for (int i = 0; i < kFootstepSamples; ++i)
+        step[static_cast<size_t>(i)] = static_cast<float>(std::sin(i * 0.05) * (i > 2000 && i < 2400 ? 0.5 : 0.01));
+    auto rms = [](const std::vector<float>& x, int a, int b) {
+        double e = 0.0;
+        for (int i = a; i < b; ++i) e += static_cast<double>(x[static_cast<size_t>(i)]) * x[static_cast<size_t>(i)];
+        return 10.0 * std::log10(e / (b - a));
+    };
+    for (double db : {-6.0, -12.0, 5.0}) {
+        std::vector<float> y = step;
+        ShapeTransient(&y, db);
+        CHECK(std::fabs(rms(y, 2100, 2300) - rms(step, 2100, 2300) - db) < 0.2);
+        CHECK(std::fabs(rms(y, 6000, 9000) - rms(step, 6000, 9000)) < 0.5);
+    }
+    std::vector<float> flat = step, untouched = step, silent(kFootstepSamples, 0.0f);
+    ShapeTransient(&flat, -60.0);
+    CHECK(rms(flat, 2100, 2300) > rms(step, 6000, 9000) - 1.0 && rms(flat, 2100, 2300) < rms(step, 6000, 9000) + 6.0);
+    ShapeTransient(&untouched, 0.0);
+    CHECK(untouched == step);
+    ShapeTransient(&silent, -12.0);
+    CHECK(silent == std::vector<float>(kFootstepSamples, 0.0f));
+    std::vector<float> loud = step;
+    ShapeTransient(&loud, 12.0);
+    for (float v : loud) CHECK(std::fabs(v) <= 0.991f);
+
+    // The file name tells how a step was made.
+    bool     same = false;
+    uint32_t seed = 0;
+    CHECK(FootstepFileName("hollow", 0.47, 0.0, 0x1a2b3c4d) == "Footstep_hollow_047_1a2b3c4d.wav");
+    for (double db : {0.0, -0.3, -6.5, 4.0, -60.0}) {
+        const std::string f = FootstepFileName("a_b", 0.05, db, 0xfffffffeu);
+        CHECK(ReadFootstepFileName(f, "a_b", 0.05, db, &same, &seed) && same && seed == 0xfffffffeu);
+        CHECK(ReadFootstepFileName(f, "a_b", 0.07, db, &same, &seed) && !same);
+        CHECK(ReadFootstepFileName(f, "a_b", 0.05, db - 1.0, &same, &seed) && !same);
+        CHECK(!ReadFootstepFileName(f, "a", 0.05, db, &same, &seed));
+    }
+    for (const char* f : {"", "Footstep_a_050.wav", "Footstep_a_050_1a2b3c4d-glued.wav", "my step.wav", "Footstep_a_050_1a2b3c4d.wav.wav"})
+        CHECK(!ReadFootstepFileName(f, "a", 0.5, 0.0, &same, &seed));
+
     const std::string wav = FootstepWav({0.0f, 1.0f, -1.0f});
     CHECK(wav.size() == 44 + 10 && wav.compare(0, 4, "RIFF") == 0 && wav.compare(36, 4, "data") == 0);
     CHECK(wav.substr(47, 6) == std::string("\xFF\xFF\x7F\x01\x00\x80", 6));

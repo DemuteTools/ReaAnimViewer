@@ -127,13 +127,16 @@ NodePrint PrintOf(const SoundNode& n, int variation)
     p.node = n.uid;
     p.vol = n.volume_db;
     p.off = n.offset_ms;
-    if (!n.level_curve.empty()) {
-        Hasher c;
-        for (const LevelPoint& q : n.level_curve) {
+    auto points = [](Hasher& c, const std::vector<LevelPoint>& curve) {
+        for (const LevelPoint& q : curve) {
             c.Num(q.x);
             c.Num(q.db);
             c.Int(static_cast<int>(q.shape));
         }
+    };
+    if (!n.level_curve.empty()) {
+        Hasher c;
+        points(c, n.level_curve);
         p.curve = c.Get();
     }
     if (n.type != SoundNodeType::Sound) return p;
@@ -201,6 +204,10 @@ NodePrint PrintOf(const SoundNode& n, int variation)
             fades.Num(z.xr);
             level.Num(z.db);
         }
+    }
+    if (n.transient_db != 0.0 || !n.transient_curve.empty()) {
+        level.Num(n.transient_db);
+        points(level, n.transient_curve);
     }
     p.fades = fades.Get();
     p.sync = sync.Get();

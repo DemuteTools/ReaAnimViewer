@@ -12,6 +12,7 @@
 
 #ifdef _WIN32
 
+#include <cstdint>
 #include <functional>
 #include <string>
 
@@ -22,10 +23,11 @@ namespace rav {
 // The example file of a generated sound (it may not exist: the model is not installed).
 std::string GeneratedExamplePath(const std::string& gen);
 
-// One new sound, written to the project's media folder: its path. `force`: FootstepForce. About a second on a graphics card, 3 or 4 on a
+// One new sound, written to the project's media folder: its path. `force`: FootstepForce; `transient_db`: ShapeTransient's;
+// `seed`: another one gives another step (0 = a random one). About a second on a graphics card, 3 or 4 on a
 // processor: `tick` is called along the way (the busy card), Esc stops it and every later one of the same gesture. False: `why`.
-bool GenerateSound(ReaProject* proj, const std::string& gen, double force, const std::function<void()>& tick, std::string* path,
-                   std::string* why);
+bool GenerateSound(ReaProject* proj, const std::string& gen, double force, double transient_db, uint32_t seed,
+                   const std::function<void()>& tick, std::string* path, std::string* why);
 
 // Unload: the network and its DLL are let go.
 void QuitSoundGenerate();

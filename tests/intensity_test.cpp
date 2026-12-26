@@ -271,6 +271,22 @@ static void TestGroupEdits()
     CHECK(DeleteValue(s, "force", s.groups[0].values[0].uid) && s.groups[0].cuts == (std::vector<double>{65.0}));
 }
 
+static void TestTransient()
+{
+    SoundStore s = Store();
+    SoundNode& n = s.libraries[0].nodes[1];
+    CHECK(TransientDb(n, 0.0) == 0.0);
+    const NodePrint was = PrintOf(n, 0);
+    n.transient_db = -2.0;
+    n.transient_curve = NewLevelCurve();
+    CHECK(Near(TransientDb(n, 0.0), -14.0) && Near(TransientDb(n, 100.0), -2.0));
+    CHECK(PrintOf(n, 0) != was && PrintOf(n, 0).vol == was.vol);
+    SoundStore again;
+    CHECK(ParseSoundStore(SerializeSoundStore(s), &again));
+    CHECK(again.libraries[0].nodes[1].transient_db == -2.0 && again.libraries[0].nodes[1].transient_curve == n.transient_curve);
+    CHECK(again.libraries[0].nodes[1].level_curve.empty());
+}
+
 static void TestPlaced()
 {
     SoundStore s = Store();
@@ -315,6 +331,7 @@ int main()
     TestChunk();
     TestLibrary();
     TestGroupEdits();
+    TestTransient();
     TestPlaced();
     std::printf(g_fails ? "intensity_test: %d failure(s)\n" : "intensity_test: all passed\n", g_fails);
     return g_fails ? 1 : 0;

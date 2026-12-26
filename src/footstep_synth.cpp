@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <random>
 #include <sstream>
@@ -133,6 +135,80 @@ bool MakeFootstep(const FootstepModel& m, int material, double force, const std:
     if (peak * gain > 0.99) gain = 0.99 / peak;  // never clipped
     out->resize(T);
     for (size_t i = 0; i < T; ++i) (*out)[i] = static_cast<float>(w[i] * gain);
+    return true;
+}
+
+void ShapeTransient(std::vector<float>* x, double db)
+{
+    const int n = x ? static_cast<int>(x->size()) : 0;
+    if (n == 0 || !std::isfinite(db) || std::fabs(db) < 0.05) return;
+    // The mean over `half` samples on each side.
+    auto smooth = [n](const std::vector<double>& v, int half) {
+        std::vector<double> sum(static_cast<size_t>(n) + 1, 0.0), out(static_cast<size_t>(n));
+        for (int i = 0; i < n; ++i) sum[static_cast<size_t>(i) + 1] = sum[static_cast<size_t>(i)] + v[static_cast<size_t>(i)];
+        for (int i = 0; i < n; ++i) {
+            const int a = std::max(0, i - half), b = std::min(n, i + half + 1);
+            out[static_cast<size_t>(i)] = (sum[static_cast<size_t>(b)] - sum[static_cast<size_t>(a)]) / (b - a);
+        }
+        return out;
+    };
+    std::vector<double> power(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) power[static_cast<size_t>(i)] = static_cast<double>((*x)[static_cast<size_t>(i)]) * (*x)[static_cast<size_t>(i)];
+    const std::vector<double> level = smooth(smooth(power, kFootstepRate / 500), kFootstepRate / 500);  // over about 4 ms
+    const int                 hit = static_cast<int>(std::max_element(level.begin(), level.end()) - level.begin());
+    double                    body = 0.0;  // the level right after the transient, 15 to 60 ms after its top
+    int                       count = 0;
+    for (int i = hit + kFootstepRate * 15 / 1000; i < std::min(n, hit + kFootstepRate * 60 / 1000); ++i, ++count) body += power[static_cast<size_t>(i)];
+    if (count == 0 || !(body > 0.0)) return;
+    body /= count;
+    std::vector<double> gain(static_cast<size_t>(n));  // dB
+    for (int i = 0; i < n; ++i) {
+        const double over = 10.0 * std::log10(level[static_cast<size_t>(i)] / body + 1e-12);  // dB above the body
+        gain[static_cast<size_t>(i)] = std::clamp(over, 0.0, std::fabs(db)) * (db < 0.0 ? -1.0 : 1.0);
+    }
+    gain = smooth(gain, kFootstepRate / 1000);  // no step in it
+    double peak = 0.0;
+    for (int i = 0; i < n; ++i) {
+        float& v = (*x)[static_cast<size_t>(i)];
+        v = static_cast<float>(v * std::pow(10.0, gain[static_cast<size_t>(i)] / 20.0));
+        peak = std::max(peak, std::fabs(static_cast<double>(v)));
+    }
+    if (peak > 0.99)  // never clipped
+        for (float& v : *x) v = static_cast<float>(v * 0.99 / peak);
+}
+
+namespace {
+int ForcePercent(double force) { return static_cast<int>(force * 100.0 + 0.5); }
+int TransientTenths(double db) { return static_cast<int>(std::lround(std::clamp(db, -200.0, 200.0) * 10.0)); }
+}  // namespace
+
+std::string FootstepFileName(const std::string& gen, double force, double transient_db, uint32_t seed)
+{
+    char      t[80];
+    const int tenths = TransientTenths(transient_db);
+    if (tenths == 0) std::snprintf(t, sizeof t, "_%03d_%08x.wav", ForcePercent(force), static_cast<unsigned>(seed));
+    else
+        std::snprintf(t, sizeof t, "_%03d_%c%d.%ddB_%08x.wav", ForcePercent(force), tenths < 0 ? '-' : '+', std::abs(tenths) / 10,
+                      std::abs(tenths) % 10, static_cast<unsigned>(seed));
+    return "Footstep_" + gen + t;
+}
+
+bool ReadFootstepFileName(const std::string& name, const std::string& gen, double force, double transient_db, bool* same, uint32_t* seed)
+{
+    const std::string head = "Footstep_" + gen + "_";
+    if (name.compare(0, head.size(), head) != 0) return false;
+    int      percent = 0, whole = 0, tenth = 0, end = 0;
+    char     sign = '+';
+    unsigned s = 0;
+    const char* t = name.c_str() + head.size();
+    if (std::sscanf(t, "%3d_%c%d.%1ddB_%8x.wav%n", &percent, &sign, &whole, &tenth, &s, &end) != 5 || t[end] != '\0' || end == 0 ||
+        (sign != '-' && sign != '+')) {
+        whole = tenth = end = 0;
+        sign = '+';
+        if (std::sscanf(t, "%3d_%8x.wav%n", &percent, &s, &end) != 2 || end == 0 || t[end] != '\0') return false;
+    }
+    if (same) *same = percent == ForcePercent(force) && (whole * 10 + tenth) * (sign == '-' ? -1 : 1) == TransientTenths(transient_db);
+    if (seed) *seed = s;
     return true;
 }
 

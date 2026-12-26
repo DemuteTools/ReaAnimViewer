@@ -726,6 +726,7 @@ void RenderTick()
     struct LeaveTick {
         ~LeaveTick() { s_in_tick = false; }
     } leave_tick;
+    WriteWaitingUndo(true);
     SweepRetiredSoundStores();  // freeze audit #3: a store replaced meanwhile is freed here, at the top of a frame
     RAV_QUIET_SCOPE("RenderTick", nullptr);  // freeze audit
 

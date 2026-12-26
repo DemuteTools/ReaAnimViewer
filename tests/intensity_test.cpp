@@ -275,11 +275,14 @@ static void TestTransient()
 {
     SoundStore s = Store();
     SoundNode& n = s.libraries[0].nodes[1];
-    CHECK(TransientDb(n, 0.0) == 0.0);
+    CHECK(PathTransientDb(s.libraries[0], "s", 0.0) == 0.0);
     const NodePrint was = PrintOf(n, 0);
     n.transient_db = -2.0;
     n.transient_curve = NewLevelCurve();
-    CHECK(Near(TransientDb(n, 0.0), -14.0) && Near(TransientDb(n, 100.0), -2.0));
+    CHECK(Near(PathTransientDb(s.libraries[0], "s", 0.0), -14.0) && Near(PathTransientDb(s.libraries[0], "s", 100.0), -2.0));
+    const NodePrint sw_was = PrintOf(s.libraries[0].nodes[0], -1);
+    s.libraries[0].nodes[0].transient_db = -3.0;  // on the Switch above it
+    CHECK(Near(PathTransientDb(s.libraries[0], "s", 100.0), -5.0) && PrintOf(s.libraries[0].nodes[0], -1) != sw_was);
     CHECK(PrintOf(n, 0) != was && PrintOf(n, 0).vol == was.vol);
     SoundStore again;
     CHECK(ParseSoundStore(SerializeSoundStore(s), &again));

@@ -139,9 +139,15 @@ NodePrint PrintOf(const SoundNode& n, int variation)
         points(c, n.level_curve);
         p.curve = c.Get();
     }
+    Hasher level;
+    if (n.transient_db != 0.0 || !n.transient_curve.empty()) {
+        level.Num(n.transient_db);
+        points(level, n.transient_curve);
+        p.level = level.Get();
+    }
     if (n.type != SoundNodeType::Sound) return p;
     const SoundData& d = n.sound;
-    Hasher           fades, sync, zones, level;
+    Hasher           fades, sync, zones;
     fades.Num(d.fade_in);
     fades.Num(d.fade_out);
     fades.Num(d.cut_fade);
@@ -204,10 +210,6 @@ NodePrint PrintOf(const SoundNode& n, int variation)
             fades.Num(z.xr);
             level.Num(z.db);
         }
-    }
-    if (n.transient_db != 0.0 || !n.transient_curve.empty()) {
-        level.Num(n.transient_db);
-        points(level, n.transient_curve);
     }
     p.fades = fades.Get();
     p.sync = sync.Get();

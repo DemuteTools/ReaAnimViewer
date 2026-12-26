@@ -1359,7 +1359,7 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
                     bool same = true;  // a file RAV did not name (glued, rendered by the user) stays
                     if (!o.regenerate && !step.existing.empty())
                         ReadFootstepFileName(ItemFileName(FindItemByGuid(ev->placed[static_cast<size_t>(step.existing.front())].item_guid)),
-                                             kept->sound.source.gen, FootstepForce(fact.intensity), TransientDb(*kept, fact.intensity), &same,
+                                             kept->sound.source.gen, FootstepForce(fact.intensity), PathTransientDb(*lib, kept->uid, fact.intensity), &same,
                                              &gen_seed);
                     if (o.regenerate || !same) step.act = SlotAction::SetVariation;
                 }
@@ -1468,7 +1468,7 @@ void PopulateOne(MediaItem* item, const SoundStore& store, const PopOpts& o, Sou
             FileSoundTarget               made;  // a generated sound: its own new file
             if (!n->sound.source.gen.empty()) {
                 std::string why;
-                if (!GenerateSound(nullptr, n->sound.source.gen, FootstepForce(fact.intensity), TransientDb(*n, fact.intensity), gen_seed,
+                if (!GenerateSound(nullptr, n->sound.source.gen, FootstepForce(fact.intensity), PathTransientDb(*lib, n->uid, fact.intensity), gen_seed,
                                    [&] { BusyStep(at, n_events); }, &made.path, &why)) {
                     AddLine(rep, ReportKind::Missing, why, n->uid, guid, e.t);
                     continue;

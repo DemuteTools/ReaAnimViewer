@@ -162,6 +162,11 @@ std::function<std::vector<DbFile>(const std::string&)> MakeCachedFolderLister(
 
 // The background load of every database (one at a time; a later call restarts it).
 void MediaDbStartLoad(const std::string& resource_path);
+// The same load, once: nothing when one was already started. Whoever needs the databases first calls it (the Media Explorer
+// panel, a Library file that is no longer where it was).
+void MediaDbNeed(const std::string& resource_path);
+// True while that load runs: a file not found yet may still be.
+bool MediaDbLoading();
 // Cancels and joins the load (for an unload hook).
 // Cancels the load and waits for it up to `wait_s` (an unload must not hang on a stalled share): false when it did not end
 // (then the thread is abandoned and the DLL pinned).

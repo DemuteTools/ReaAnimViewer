@@ -5709,12 +5709,22 @@ void IntensityRow(const SoundLibrary& lib, const SoundNode& n, IntensityCurve wh
     DrawIntensityCurve(lib, n, which);
 }
 
+// A generated sound, or a Switch, Random or Blend with one in it.
+bool HasGenerated(const SoundLibrary& lib, const SoundNode& n, int depth = 0)
+{
+    if (n.type == SoundNodeType::Sound) return !n.sound.source.gen.empty();
+    if (depth > 64) return false;
+    for (const SoundNode* c : ChildNodes(lib, n))
+        if (HasGenerated(lib, *c, depth + 1)) return true;
+    return false;
+}
+
 void DrawVolume(const SoundLibrary& lib, const SoundNode& n)
 {
     IntensityRow(lib, n, IntensityCurve::Volume, "Volume", nullptr);
-    if (!StoreReplaced() && n.type == SoundNodeType::Sound && !n.sound.source.gen.empty())
+    if (!StoreReplaced() && HasGenerated(lib, n))
         IntensityRow(lib, n, IntensityCurve::Transient, "Transient",
-                     "The hit of each generated step, louder or quieter than its body. Populate makes the same steps again with it");
+                     "The hit of each generated step, louder or quieter than its body (added down the tree, as volumes are). Populate makes the same steps again with it");
 }
 
 // The Mix label of a child: under a Switch, the value(s) it plays for, then its own name.

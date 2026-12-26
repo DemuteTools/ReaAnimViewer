@@ -906,6 +906,7 @@ struct LoadState {
     std::shared_ptr<std::atomic<bool>>  tok = std::make_shared<std::atomic<bool>>(false);
     std::atomic<int>                    alive{0};
     std::atomic<bool>                   ready{false};
+    bool                                started = false;  // a load was asked for (guarded by m)
 };
 
 // Never destroyed: a load still running at exit is never terminate()d.
@@ -1016,12 +1017,29 @@ void MediaDbStartLoad(const std::string& resource_path)
     if (s.th.joinable()) s.th.detach();
     s.tok = std::make_shared<std::atomic<bool>>(false);
     s.ready = false;
+    s.started = true;
     try {
         ++s.alive;
         s.th = std::thread(LoadWorker, resource_path, s.tok);
     } catch (...) {
         --s.alive;  // no thread: the previous index stays, never ready
     }
+}
+
+void MediaDbNeed(const std::string& resource_path)
+{
+    LoadState& s = State();
+    {
+        std::lock_guard<std::mutex> lk(s.m);
+        if (s.started) return;
+    }
+    MediaDbStartLoad(resource_path);
+}
+
+bool MediaDbLoading()
+{
+    const LoadState& s = State();
+    return !s.ready.load() && s.alive.load() > 0;
 }
 
 bool MediaDbReady()

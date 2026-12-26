@@ -435,6 +435,16 @@ std::string FileFromProjectItems(const AssetIdentity& a, bool* settled)
     return maybe;  // "" when no candidate; else the first one not answered yet
 }
 
+// A file found nowhere: the media databases are what may still know it. Their load is started when the Media Explorer has not
+// been opened yet, and the file is not missing before it ends (Antho 2026-12-26).
+std::string NotFound(bool* unsettled)
+{
+    const char* res = GetResourcePath();
+    MediaDbNeed(res ? res : "");
+    if (unsettled && MediaDbLoading()) *unsettled = true;
+    return {};
+}
+
 // `*unsettled` (review M3): the only candidate is a same-name item file whose existence is not answered yet. It is
 // neither "this file" (it may be another folder's file of that name, or an offline one) nor "missing": "" with the flag.
 std::string ResolvedPath(const AssetIdentity& a, bool* unsettled = nullptr)
@@ -465,7 +475,7 @@ std::string ResolvedPath(const AssetIdentity& a, bool* unsettled = nullptr)
     if (!path.empty()) return path;
     // Not at its last path nor in the Media Explorer: another item of the project that plays it.
     const auto hit = g.from_items.find(key);
-    if (hit != g.from_items.end()) return hit->second;
+    if (hit != g.from_items.end()) return hit->second.empty() ? NotFound(unsettled) : hit->second;
     bool        settled = true;
     std::string found = FileFromProjectItems(a, &settled);
     if (settled) g.from_items[key] = found;
@@ -473,7 +483,7 @@ std::string ResolvedPath(const AssetIdentity& a, bool* unsettled = nullptr)
         if (unsettled) *unsettled = true;
         return {};
     }
-    return found;
+    return found.empty() ? NotFound(unsettled) : found;
 }
 
 // Where a File Sound's audio is on disk ("" = missing): its file (last path, Media Explorer, another
@@ -511,6 +521,18 @@ std::string SoundFilePathForPlay(const SoundSource& s)
         Sleep(5);
         MediaReachPoll();
         path = SoundFilePath(s, &unsettled);
+    }
+    // Only the media databases may still know it: waited for once, 5 s at most (a Populate right after RAV opens).
+    static bool waited = false;
+    if (!waited && path.empty() && MediaDbLoading()) {
+        waited = true;
+        for (int i = 0; i < 1000 && MediaDbLoading(); ++i) Sleep(5);
+        for (int i = 0; i < 60 && path.empty(); ++i) {
+            MediaReachPoll();
+            path = SoundFilePath(s, &unsettled);
+            if (!unsettled) break;
+            Sleep(5);
+        }
     }
     return path;
 }

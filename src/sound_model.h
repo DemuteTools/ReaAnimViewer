@@ -374,7 +374,7 @@ struct SoundNode {
     bool                     layer_keep_offset = false;
     // Its volume follows each event's Intensity: this curve's dB on top of volume_db (empty = it does not).
     std::vector<LevelPoint>  level_curve;
-    // A generated sound only (SoundSource::gen): its transient's dB, and that following each event's Intensity (as level_curve).
+    // The transient of the generated sounds in it (SoundSource::gen), added down the tree as volumes are: its dB, and that following each event's Intensity (as level_curve).
     double                   transient_db = 0.0;
     std::vector<LevelPoint>  transient_curve;
     // A Blend layer that lasts from the event's Start to its Stop: its sound loops over that length, its volume curves

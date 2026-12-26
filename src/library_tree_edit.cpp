@@ -1178,6 +1178,8 @@ bool UnwrapRows(SoundStore& store, const std::string& lib_uid, const std::vector
             SoundNode* k = FindNode(*lib, ku);
             k->volume_db += c.volume_db;
             if (k->level_curve.empty()) k->level_curve = c.level_curve;
+            k->transient_db += c.transient_db;
+            if (k->transient_curve.empty()) k->transient_curve = c.transient_curve;
             k->offset_ms = c.offset_ms + (c.type == SoundNodeType::Blend ? k->offset_ms : 0.0);
             if (k->lands_in.empty()) k->lands_in = c.lands_in;
             if (const SoundNode* cp = c.parent.empty() ? nullptr : FindNode(*lib, c.parent))
@@ -1503,6 +1505,8 @@ bool PasteOnto(SoundStore& store, const std::string& src_lib, const std::string&
             SoundNode* t = FindNode(*dst, dst_uid);
             t->volume_db = from.volume_db;
             t->level_curve = from.level_curve;
+            t->transient_db = from.transient_db;
+            t->transient_curve = from.transient_curve;
             t->avoid_repeat = from.avoid_repeat;
             if (from.type == SoundNodeType::Switch && t->type == SoundNodeType::Switch && from.group_uid == t->group_uid)
                 t->default_value = from.default_value;

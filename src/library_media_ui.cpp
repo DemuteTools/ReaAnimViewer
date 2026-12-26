@@ -526,7 +526,6 @@ struct Analysis {
 };
 
 struct State {
-    bool                                load_started = false;
     bool                                prefs_loaded = false;
     bool                                autoplay = true;
     char                                query[256] = {};
@@ -1810,10 +1809,7 @@ void DrawMediaExplorerPanel()
         g.prefs_loaded = true;
         g.autoplay = LoadPrefBool(kAutoPref, true);
     }
-    if (!g.load_started) {  // decision 6: the first draw starts the load (13-5's worker)
-        g.load_started = true;
-        MediaDbStartLoad(ResourcePath());
-    }
+    MediaDbNeed(ResourcePath());  // decision 6: started by the first draw, or by the Library before it
     LoadFavs();
     ApplyHooks();
     // The panel was closed (not drawn) since the last frame: a waiting use is dropped, not made later.

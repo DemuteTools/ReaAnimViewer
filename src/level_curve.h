@@ -60,11 +60,9 @@ inline double LevelDb(const std::vector<LevelPoint>& c, double intensity)
     return c.back().db;
 }
 
-// The dB of a generated sound's transient at an Intensity.
-inline double TransientDb(const SoundNode& n, double intensity) { return n.transient_db + LevelDb(n.transient_curve, intensity); }
-
-// The curves of a node and its parents at an Intensity, summed as their volumes are.
-inline double PathLevelDb(const SoundLibrary& lib, const std::string& node, double intensity)
+// `of` a node and its parents, summed.
+template <class Of>
+double PathSum(const SoundLibrary& lib, const std::string& node, const Of& of)
 {
     double      db = 0.0;
     std::string uid = node;
@@ -73,10 +71,22 @@ inline double PathLevelDb(const SoundLibrary& lib, const std::string& node, doub
         for (const SoundNode& x : lib.nodes)
             if (x.uid == uid) n = &x;
         if (!n) break;
-        db += LevelDb(n->level_curve, intensity);
+        db += of(*n);
         uid = n->parent;
     }
     return db;
+}
+
+// The curves of a node and its parents at an Intensity, summed as their volumes are.
+inline double PathLevelDb(const SoundLibrary& lib, const std::string& node, double intensity)
+{
+    return PathSum(lib, node, [&](const SoundNode& n) { return LevelDb(n.level_curve, intensity); });
+}
+
+// The dB of a generated sound's transient at an Intensity.
+inline double PathTransientDb(const SoundLibrary& lib, const std::string& node, double intensity)
+{
+    return PathSum(lib, node, [&](const SoundNode& n) { return n.transient_db + LevelDb(n.transient_curve, intensity); });
 }
 
 // "0/-12/0,100/0/0" (x / dB / shape per point), and back. False for text that is no curve: two points at least, x rising

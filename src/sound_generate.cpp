@@ -8,6 +8,9 @@
 
 #include <windows.h>
 
+#include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -15,6 +18,7 @@
 #include <iterator>
 #include <random>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include <onnxruntime_c_api.h>
@@ -35,13 +39,15 @@ fs::path ModelFolder()
     return fs::u8path(p ? p : "") / "ReaAnimViewer" / "Models" / "Footsteps";
 }
 
-// The network, loaded at the first generated sound and kept until RAV quits.
+// The network, loaded at the first generated sound and kept until RAV quits. It runs on the graphics card (DirectML) or on the
+// processor, whichever is faster here: the same sound either way.
 struct Network {
     HMODULE        dll = nullptr;
     const OrtApi*  api = nullptr;
     OrtEnv*        env = nullptr;
     OrtSession*    session = nullptr;
     OrtMemoryInfo* memory = nullptr;
+    bool           on_card = false;
     FootstepModel  model;
     bool           ready = false;
 
@@ -79,7 +85,8 @@ struct Network {
             *why = "The footstep model cannot be read (footsteps.dat)";
             return false;
         }
-        // Its full path: Windows has an onnxruntime.dll of its own, too old.
+        // Their full paths: Windows has an onnxruntime.dll of its own, too old.
+        LoadLibraryExW((dir / "DirectML.dll").c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);  // absent: the processor only
         dll = LoadLibraryExW((dir / "onnxruntime.dll").c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
         const auto base = dll ? reinterpret_cast<const OrtApiBase*(ORT_API_CALL*)()>(
                                     reinterpret_cast<void*>(GetProcAddress(dll, "OrtGetApiBase")))
@@ -90,21 +97,88 @@ struct Network {
             Close();
             return false;
         }
-        OrtSessionOptions* opt = nullptr;
-        const bool ok = Ok(api->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "RAV", &env), why) && Ok(api->CreateSessionOptions(&opt), why) &&
-                        Ok(api->SetSessionGraphOptimizationLevel(opt, ORT_ENABLE_ALL), why) &&
-                        Ok(api->CreateSession(env, (dir / "footsteps.onnx").c_str(), opt, &session), why) &&
-                        Ok(api->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &memory), why);
-        if (opt) api->ReleaseSessionOptions(opt);
-        if (!ok) {
+        if (!Ok(api->CreateEnv(ORT_LOGGING_LEVEL_FATAL, "RAV", &env), why) ||
+            !Ok(api->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &memory), why) ||
+            !Load(dir, kProcessor, &session, why)) {
             Close();
             return false;
+        }
+        double best = Speed(session);
+        for (int card = 0; card < 3; ++card) {  // a computer often has two: the fast one is not always the first
+            OrtSession* s = nullptr;
+            if (!Load(dir, card, &s, nullptr)) break;
+            const double t = Speed(s);
+            if (t < best) {
+                best = t;
+                std::swap(session, s);
+                on_card = true;
+            }
+            api->ReleaseSession(s);
         }
         ready = true;
         return true;
     }
 
+    static constexpr int kProcessor = -1;
+
+    // The network opened for the processor, or for graphics card `card` (0, 1...). One sound at a time, said beforehand: a
+    // card then prepares the whole network at once, about twice as fast.
+    bool Load(const fs::path& dir, int card, OrtSession** out, std::string* why)
+    {
+        using AddCardFn = OrtStatus*(ORT_API_CALL*)(OrtSessionOptions*, int);
+        const auto add_card =
+            reinterpret_cast<AddCardFn>(reinterpret_cast<void*>(GetProcAddress(dll, "OrtSessionOptionsAppendExecutionProvider_DML")));
+        if (card != kProcessor && !add_card) return false;
+        OrtSessionOptions* opt = nullptr;
+        const bool ok = Ok(api->CreateSessionOptions(&opt), why) && Ok(api->SetSessionGraphOptimizationLevel(opt, ORT_ENABLE_ALL), why) &&
+                        Ok(api->AddFreeDimensionOverrideByName(opt, "batch", 1), why) &&
+                        (card == kProcessor || (Ok(api->DisableMemPattern(opt), why) && Ok(add_card(opt, card), why))) &&
+                        Ok(api->CreateSession(env, (dir / "footsteps.onnx").c_str(), opt, out), why);
+        if (opt) api->ReleaseSessionOptions(opt);
+        return ok;
+    }
+
+    // The seconds one run takes: the best of a few, a graphics card being slow at first (it prepares). It fails: never chosen.
+    double Speed(OrtSession* s)
+    {
+        const std::vector<float> x = FootstepNoise(1);
+        std::vector<float>       clean(x.size()), which(model.materials.size(), 0.0f);
+        which[0] = 1.0f;
+        double     best = 1e9;
+        const auto start = std::chrono::steady_clock::now();
+        for (auto t = start; t - start < std::chrono::milliseconds(400);) {
+            if (!RunOnce(s, x.data(), 1.0f, 0.5f, which, clean.data(), nullptr)) return 1e9;
+            const auto now = std::chrono::steady_clock::now();
+            best = std::min(best, std::chrono::duration<double>(now - t).count());
+            t = now;
+        }
+        return best;
+    }
+
+    // One run; when the graphics card gives up (its memory is full, its driver restarted), the processor takes over.
     bool Run(const float* x, float sigma, float force, std::vector<float>& material, float* clean, std::string* why)
+    {
+        if (RunOnce(session, x, sigma, force, material, clean, on_card ? nullptr : why)) return true;
+        if (!on_card) return false;
+        on_card = false;
+        api->ReleaseSession(session);
+        session = nullptr;
+        if (!Load(ModelFolder(), kProcessor, &session, why)) {
+            Close();  // opened again by the next sound
+            return false;
+        }
+        return RunOnce(session, x, sigma, force, material, clean, why);
+    }
+
+    // False for the silence or the garbage a graphics card short of memory gives without an error.
+    static bool Sounds(const float* clean)
+    {
+        double e = 0.0;
+        for (int i = 0; i < kFootstepSamples; ++i) e += static_cast<double>(clean[i]) * clean[i];
+        return std::isfinite(e) && e > 0.0;
+    }
+
+    bool RunOnce(OrtSession* s, const float* x, float sigma, float force, std::vector<float>& material, float* clean, std::string* why)
     {
         const int64_t signal[2] = {1, kFootstepSamples}, one[1] = {1}, mat[2] = {1, static_cast<int64_t>(material.size())};
         const char*   names[4] = {"x", "sigma", "force", "material"};
@@ -119,11 +193,11 @@ struct Network {
         const bool ok = tensor(const_cast<float*>(x), kFootstepSamples, signal, 2, &in[0]) && tensor(&sigma, 1, one, 1, &in[1]) &&
                         tensor(&force, 1, one, 1, &in[2]) && tensor(material.data(), material.size(), mat, 2, &in[3]) &&
                         tensor(clean, kFootstepSamples, signal, 2, &out[0]) &&
-                        Ok(api->Run(session, nullptr, names, in, 4, out_name, 1, out), why);
+                        Ok(api->Run(s, nullptr, names, in, 4, out_name, 1, out), why);
         for (OrtValue* v : in)
             if (v) api->ReleaseValue(v);
         if (out[0]) api->ReleaseValue(out[0]);
-        return ok;
+        return ok && Sounds(clean);
     }
 };
 Network g_net;

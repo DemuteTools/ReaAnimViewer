@@ -50,7 +50,7 @@ Used only by `rav_video_fx.clap` (`src/fx/rav_video_fx_clap.cpp`), included as a
 | Pinned tag | `v1.23.2` |
 | Delivery | `onnxruntime_c_api.h` and `onnxruntime_ep_c_api.h` from the release zip (`onnxruntime-win-x64-1.23.2.zip`) |
 
-Headers only: nothing is linked. `src/sound_generate.cpp` loads `onnxruntime.dll` at run time from the optional footstep model's folder, so RAV has no new dependency without it. Included as a **SYSTEM** include.
+Headers only: nothing is linked. `src/sound_generate.cpp` loads `onnxruntime.dll` (the DirectML build, 1.24.4, with its `DirectML.dll`) at run time from the optional footstep model's folder, so RAV has no new dependency without it. Included as a **SYSTEM** include.
 
 ## GLM 1.0.3 (matrix math — FetchContent pin, not in-tree)
 

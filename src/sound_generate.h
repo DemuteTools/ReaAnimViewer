@@ -5,7 +5,8 @@
 // file is an example, heard in the Library. Everything else (Switches, tracks, follow) is any File Sound's.
 //
 // The model is optional: <REAPER resource folder>/ReaAnimViewer/Models/Footsteps holds footsteps.onnx (the network),
-// footsteps.dat (footstep_synth.h), onnxruntime.dll (runs it, on the processor) and <gen>.wav (the examples).
+// footsteps.dat (footstep_synth.h), onnxruntime.dll and DirectML.dll (run it, on the graphics card or the processor) and
+// <gen>.wav (the examples).
 
 #pragma once
 
@@ -21,8 +22,8 @@ namespace rav {
 // The example file of a generated sound (it may not exist: the model is not installed).
 std::string GeneratedExamplePath(const std::string& gen);
 
-// One new sound, written to the project's media folder: its path. `force`: FootstepForce. About a second or more: `tick`
-// is called along the way (the busy card), Esc stops it and every later one of the same gesture. False: `why`.
+// One new sound, written to the project's media folder: its path. `force`: FootstepForce. About a second on a graphics card, 3 or 4 on a
+// processor: `tick` is called along the way (the busy card), Esc stops it and every later one of the same gesture. False: `why`.
 bool GenerateSound(ReaProject* proj, const std::string& gen, double force, const std::function<void()>& tick, std::string* path,
                    std::string* why);
 
